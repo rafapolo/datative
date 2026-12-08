@@ -12,10 +12,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@sigma/edge-curve": "^3.1.0",
     "graphology": "^0.26.0",
     "graphology-layout-forceatlas2": "^0.10.1",
-    "sigma": "^3.0.3"
+    "sigma": "^4.0.6"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",

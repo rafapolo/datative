@@ -45,7 +45,7 @@ Neither ever queries live data — every route/file either serves a hardcoded HT
 - `src/render.ts`: shared HTML templates (see above).
 - `src/index.ts`: `Bun.serve` — landing page, graph page shell, `/entities/:id.json` (reads `static/`), favicon, `graph.js` static serving. That's the entire route table.
 - `scripts/build-site.ts`: same templates, pre-rendered to `dist/` — `index.html`, one `e-<id>.html` per entity, plus copies of `graph.js`, `favicon.svg`, `static/entities/`, and a `.nojekyll` (GitHub Pages otherwise runs the output through Jekyll, which ignores `_`-prefixed paths and can mangle others).
-- `src/graph-client.ts` + `src/node-shape-programs.ts`: browser bundle (Sigma 3 + graphology) that renders whatever `{nodes,links}` JSON it's given. Rebuild with `bun run build:graph`.
+- `src/graph-client.ts` + `src/node-shape-programs.ts`: browser bundle (Sigma 4 + graphology) that renders whatever `{nodes,links}` JSON it's given. Rebuild with `bun run build:graph`.
 - `src/cnpj-datasets.ts`: dataset configs (id, label, color, table, CNPJ/CPF columns, node type, `relatedLookups`) — 121 CNPJ/CPF-joinable entries (plus the `RELATED_DATASETS` reached by a second key). `relatedLookups` is config only — nothing in the generator or client reads it since the live `/api/lookup` routes were removed. Shared by the client (node coloring/panel metadata via `window.__DATASET_COLORS`/`window.__DATASET_META`, both injected by `render.ts`'s `renderGraphPage`) and by the generator (which tables to scan/join). No SSH dependency itself — pure config.
 
 **Lookup panel is rebuilt from the precomputed JSON, not a live endpoint.** The old `/api/lookup/*` routes (per-dataset row tables + "+ Grafo" add-on-demand) are gone along with the SSH backend; `graph-client.ts`'s `init()` now groups `data.nodes` by `datasetId` and builds the panel's `LookupResult[]` directly from each node's stored `row` (the raw SQL row the generator selected), using `window.__DATASET_META` to also list zero-hit datasets. Clicking a dataset's hub node in the graph calls `focusLookupSection(datasetId)` to expand/scroll to that section. `expandNode`/`expandRelatedDatasets`/`fetchLookupDataset`/the "+ Grafo" button were deleted (dead code once there was no live endpoint left to call).
@@ -54,7 +54,7 @@ Neither ever queries live data — every route/file either serves a hardcoded HT
 
 **Panel/details panels are swapped from Sigma's usual default:** the lookup panel (per-dataset row tables) docks **left**, the node-details panel (raw attributes of the selected node) docks **right** — both in `injectPanelStyles()` in `graph-client.ts` (fixed `left`/`right`, `translateX` slide direction, and `makeResizable(panel, edge)`'s edge argument all have to agree, since the resize handle must sit on the panel's inner edge facing the graph).
 
-**Stack:** TypeScript (strict) · Bun runtime · Sigma 3 · server-rendered HTML shell + static JSON · Portuguese UI.
+**Stack:** TypeScript (strict) · Bun runtime · Sigma 4 · server-rendered HTML shell + static JSON · Portuguese UI.
 
 ## Deploy — rodado.xyz/plataformas/datative
 

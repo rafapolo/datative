@@ -1,7 +1,9 @@
 import Graph from "graphology";
 import Sigma from "sigma";
-import { createEdgeCurveProgram } from "@sigma/edge-curve";
-import { drawDiscNodeLabel, drawDiscNodeHover } from "sigma/rendering";
+import type { EdgeDisplayData, NodeDisplayData } from "sigma/types";
+import { DEFAULT_STYLES } from "sigma";
+import { defineSigmaOptions } from "sigma/types";
+import { pathCurved, pathLine, pathLoop } from "sigma/rendering";
 import forceAtlas2 from "graphology-layout-forceatlas2";
 import { sortRowsNewestFirst } from "./lookup-sort";
 
@@ -455,51 +457,8 @@ function drawNodeLabelPill(
   ctx.fillText(text, cx, topY + padding);
 }
 
-function drawLabelInsideNode(
-  ctx: CanvasRenderingContext2D,
-  data: Parameters<typeof drawDiscNodeLabel>[1],
-  settings: Parameters<typeof drawDiscNodeLabel>[2],
-): void {
-  if (!data.label) return;
-  const size = settings.labelSize ?? 12;
-  const font = settings.labelFont ?? "sans-serif";
-  const weight = settings.labelWeight ?? "500";
-  const color = (settings.labelColor as { color?: string }).color ?? "#000";
-  const tx = data.x + data.size + 3;
-  const ty = data.y + size / 3;
-  ctx.font = `${weight} ${size}px ${font}`;
-  if (currentLayout === "collapsible-tree") {
-    const text = String(data.label);
-    const metrics = ctx.measureText(text);
-    const padX = 4;
-    const padY = 2;
-    const boxX = tx - padX;
-    const boxY = ty - size + 1 - padY;
-    const boxW = metrics.width + padX * 2;
-    const boxH = size + padY * 2;
-    ctx.fillStyle = "rgba(6, 8, 18, 0.86)";
-    ctx.fillRect(boxX, boxY, boxW, boxH);
-  }
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = "#000";
-  ctx.strokeText(data.label, tx, ty);
-  ctx.fillStyle = color;
-  ctx.fillText(data.label, tx, ty);
-}
-
-function drawHoverInsideNode(
-  ctx: CanvasRenderingContext2D,
-  data: Parameters<typeof drawDiscNodeHover>[1],
-  settings: Parameters<typeof drawDiscNodeHover>[2],
-): void {
-  // Labels are already drawn by drawLabelInsideNode; keep hover rendering minimal.
-  void ctx;
-  void data;
-  void settings;
-}
-
 function edgeAttrs() {
-  return { type: "curved", color: COLOR_EDGE_BASE, size: 1.2, zIndex: 1 };
+  return { color: COLOR_EDGE_BASE, size: 1.2, zIndex: 1 };
 }
 
 // A detail row with nothing in it ("", null, "-", "—") is left out.
@@ -2251,7 +2210,7 @@ function nodeAtViewport(r: Sigma, x: number, y: number): string | null {
   let bestDistance = Infinity;
   for (const node of r.getGraph().nodes()) {
     const data = r.getNodeDisplayData(node);
-    if (!data || data.hidden) continue;
+    if (!data || data.visibility === "hidden") continue;
     const p = r.framedGraphToViewport(data);
     const radius = r.scaleSize(data.size);
     const distance = Math.hypot(p.x - x, p.y - y);
@@ -2433,38 +2392,63 @@ async function init() {
     }
   }
 
-  const sigmaSettings: ConstructorParameters<typeof Sigma>[2] = {
-    renderEdgeLabels: false,
-    defaultEdgeType: "curved",
-    edgeProgramClasses: { curved: createEdgeCurveProgram() },
-    defaultDrawNodeLabel: drawLabelInsideNode,
-    defaultDrawNodeHover: drawHoverInsideNode,
-    labelRenderedSizeThreshold: 8,
-    labelFont: "'Inter', system-ui, sans-serif",
-    labelSize: 12,
-    labelWeight: "500",
-    labelColor: { color: "#c8d0e0" },
-    nodeReducer: (node, data) => {
-      const res = { ...data };
+  const sigmaSettings = defineSigmaOptions({
+    settings: { labelRenderedSizeThreshold: 8, itemSizesReference: "screen" },
+    primitives: {
+      nodes: {
+        label: {
+          font: {
+            family: "'Inter', system-ui, sans-serif",
+            weight: "500",
+            size: 12,
+          },
+          color: "#c8d0e0",
+          margin: 3,
+        },
+      },
+      edges: {
+        paths: [pathLine(), pathCurved(), pathLoop()],
+        variables: { curvature: { type: "number", default: 0.25 } },
+      },
+    },
+    styles: {
+      // Same defaults as Sigma, minus the hover backdrop and the hover-driven
+      // size/depth: hover feedback is drawn by the reducers below.
+      nodes: {
+        ...DEFAULT_STYLES.nodes,
+        size: { attribute: "size", defaultValue: 10 },
+        backdropVisibility: "hidden",
+        labelPosition: "right",
+        labelColor: "#c8d0e0",
+      },
+      edges: { ...DEFAULT_STYLES.edges, path: "curved" },
+    },
+    nodeReducer: (node, data, attrs) => {
+      const res: Partial<NodeDisplayData> & { label?: string | null } = { ...data };
+      let fullLabel = attrs.fullLabel as string | undefined;
       if (currentLayout === "radial-compact" && compactHiddenNodeIds.has(node)) {
-        return { ...res, hidden: true };
+        return { ...res, visibility: "hidden" };
       }
       const overflowLabel = currentLayout === "radial-compact"
         ? compactOverflowLabels.get(node)
         : undefined;
       if (overflowLabel) {
         res.label = overflowLabel;
-        res.fullLabel = overflowLabel;
+        fullLabel = overflowLabel;
         res.color = "#5a5a6a";
       }
       const alwaysShowLabels = currentLayout === "collapsible-tree" || !!overflowLabel;
-      if (alwaysShowLabels && res.fullLabel) {
-        res.label = res.fullLabel as string;
+      if (currentLayout === "collapsible-tree") {
+        res.labelBackgroundColor = "rgba(6, 8, 18, 0.86)";
+        res.labelBackgroundPadding = 4;
+      }
+      if (alwaysShowLabels && fullLabel) {
+        res.label = fullLabel;
       }
       // Restore label for leaf nodes on hover
-      if (!res.label && res.fullLabel) {
+      if (!res.label && fullLabel) {
         if (hoveredNode === node || selectedNode === node) {
-          res.label = res.fullLabel as string;
+          res.label = fullLabel;
         }
       }
       if (selectedNode !== null) {
@@ -2475,7 +2459,7 @@ async function init() {
         if (isSelected) {
           res.highlighted = true;
           res.color = COLOR_SELECTED;
-          res.size = ((data.size as number) ?? 12) * 1.25;
+          res.size = (data.size ?? 12) * 1.25;
           res.zIndex = 10;
         } else if (isNeighbor) {
           res.zIndex = 5;
@@ -2486,24 +2470,24 @@ async function init() {
         }
       } else if (hoveredNode !== null) {
         if (node === hoveredNode) {
-          res.size = ((data.size as number) ?? 12) * 1.15;
+          res.size = (data.size ?? 12) * 1.15;
           res.zIndex = 10;
         }
       }
       return res;
     },
     edgeReducer: (edge, data) => {
-      const res = { ...data };
+      const res: Partial<EdgeDisplayData> = { ...data };
       const g = renderer?.getGraph();
       if (currentLayout === "radial-compact" && g) {
         const src = g.source(edge);
         const tgt = g.target(edge);
         if (compactHiddenNodeIds.has(src) || compactHiddenNodeIds.has(tgt)) {
-          return { ...res, hidden: true };
+          return { ...res, visibility: "hidden" };
         }
       }
       if (currentLayout === "collapsible-tree") {
-        res.type = "line";
+        res.path = "line";
         res.size = 1;
         res.color = "rgba(96,122,176,0.45)";
       }
@@ -2533,7 +2517,7 @@ async function init() {
       }
       return res;
     },
-  };
+  });
 
   // Sigma draws with WebGL. Without it (Tor "Safer", blocklisted GPUs, a
   // context the browser refuses) the dataset tables below still work, so
@@ -2647,7 +2631,7 @@ async function init() {
     r.on("downNode", ({ node, event }) => {
       draggedNode = node;
       isDragging = false;
-      r.getCamera().disable();
+      r.getCamera().enabled = false;
       const mousePos = r.viewportToGraph({
         x: event.x,
         y: event.y,
@@ -2671,7 +2655,7 @@ async function init() {
       }
       draggedNode = null;
       isDragging = false;
-      r.getCamera().enable();
+      r.getCamera().enabled = true;
     });
 
     r.on("enterNode", ({ node }) => {
