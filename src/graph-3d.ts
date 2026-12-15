@@ -30,6 +30,8 @@ export interface Link3D {
 export interface Tick3D {
   z: number;
   label: string;
+  // The "sem data" floor: where undated records and the hubs sit.
+  undated?: boolean;
 }
 
 export interface Mount3DOptions {
@@ -62,7 +64,7 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-function textSprite(text: string, scale: number): THREE.Sprite {
+function textSprite(text: string, scale: number, color = "#e2e8ff"): THREE.Sprite {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
   const font = "700 46px 'Space Mono', monospace";
@@ -75,7 +77,7 @@ function textSprite(text: string, scale: number): THREE.Sprite {
   ctx.strokeStyle = "rgba(8, 8, 15, 0.85)";
   ctx.lineJoin = "round";
   ctx.strokeText(text, 8, 30);
-  ctx.fillStyle = "#e2e8ff";
+  ctx.fillStyle = color;
   ctx.textBaseline = "middle";
   ctx.fillText(text, 8, 30);
   const texture = new THREE.CanvasTexture(canvas);
@@ -249,9 +251,9 @@ export function mount3d(container: HTMLElement, opts: Mount3DOptions): Graph3DHa
       new THREE.Mesh(
         new THREE.RingGeometry(R, R * 1.012 + 2, 128),
         new THREE.MeshBasicMaterial({
-          color: 0x7486c0,
+          color: tick.undated ? 0xb08d48 : 0x7486c0,
           transparent: true,
-          opacity: 0.8,
+          opacity: tick.undated ? 0.7 : 0.8,
           side: THREE.DoubleSide,
           depthWrite: false,
         }),
@@ -262,9 +264,9 @@ export function mount3d(container: HTMLElement, opts: Mount3DOptions): Graph3DHa
       new THREE.Mesh(
         new THREE.CircleGeometry(R, 96),
         new THREE.MeshBasicMaterial({
-          color: 0x5a6aa0,
+          color: tick.undated ? 0x8a7442 : 0x5a6aa0,
           transparent: true,
-          opacity: 0.045,
+          opacity: tick.undated ? 0.07 : 0.045,
           side: THREE.DoubleSide,
           depthWrite: false,
         }),
@@ -272,7 +274,7 @@ export function mount3d(container: HTMLElement, opts: Mount3DOptions): Graph3DHa
       tick.z,
     );
     for (const side of [1, -1]) {
-      const label = textSprite(tick.label, labelScale);
+      const label = textSprite(tick.label, labelScale, tick.undated ? "#e0bd73" : undefined);
       label.position.set(side * R * 1.12, tick.z, 0);
       axis.add(label);
     }

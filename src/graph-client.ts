@@ -3186,9 +3186,14 @@ function load3dBundle(): Promise<void> {
   return graph3dBundle;
 }
 
-// The 3D view: the radial layout's x/y, and z from each record's date, so
-// the network becomes a cylinder with time running along its axis. Hubs sit
-// at the median date of what hangs off them; undated records at their hub's.
+// The 3D view: the radial layout's x/y, and height from each record's date,
+// so the network becomes a cylinder with time running up its axis. Height
+// means a date and nothing else: the root, the hubs and every undated record
+// (sócios, companies, undated datasets) sit on a floor below the first year,
+// its ring labelled "sem data", and dated records rise from it to their
+// year. Hubs used to take their leaves' median date and undated leaves their
+// hub's, which put undated records at, say, 2024's height, where they
+// stayed visible with the timeline at 2010 and read as a broken filter.
 async function enter3d(graph: Graph) {
   const status = startStatusTimer("Carregando 3D…");
   try {
@@ -3221,33 +3226,13 @@ async function enter3d(graph: Graph) {
   const span = Math.max(1, maxY - minY);
   const zOfYear = (y: number) => years.length ? ((y - minY) / span - 0.5) * depth : 0;
 
+  // The floor sits one tick-gap-ish below the first year.
+  const floorZ = years.length ? zOfYear(minY) - Math.max(depth * 0.12, 140) : 0;
   const z = new Map<string, number>();
-  const placeZ = (id: string, inherited: number): number | null => {
-    const kids = tree.children.get(id) ?? [];
+  for (const id of graph.nodes()) {
     const own = fracYear.get(id);
-    const childZs: number[] = [];
-    for (const k of kids) {
-      const kz = placeZ(k, own != null ? zOfYear(own) : inherited);
-      if (kz != null) childZs.push(kz);
-    }
-    let value: number | null = own != null ? zOfYear(own) : null;
-    if (value == null && childZs.length && id !== tree.root) {
-      childZs.sort((a, b) => a - b);
-      value = childZs[childZs.length >> 1];
-    }
-    z.set(id, value ?? inherited);
-    return value;
-  };
-  placeZ(tree.root, 0);
-  // Undated leaves follow their hub (a second pass, now hubs have a z).
-  const followParent = (id: string, parentZ: number) => {
-    if (!fracYear.has(id) && (tree.children.get(id)?.length ?? 0) === 0 && id !== tree.root) {
-      z.set(id, parentZ);
-    }
-    for (const k of tree.children.get(id) ?? []) followParent(k, z.get(id) ?? parentZ);
-  };
-  followParent(tree.root, 0);
-  z.set(tree.root, 0);
+    z.set(id, own != null ? zOfYear(own) : floorZ);
+  }
 
   const nodes = graph.nodes().map((id) => ({
     id,
@@ -3259,7 +3244,12 @@ async function enter3d(graph: Graph) {
     z: z.get(id) ?? 0,
   }));
   const links = graph.edges().map((e) => ({ source: graph.source(e), target: graph.target(e) }));
-  const ticks = years.length ? yearTicks(minY, maxY, 7).map((y) => ({ z: zOfYear(y), label: String(y) })) : [];
+  const ticks = years.length
+    ? [
+        { z: floorZ, label: "sem data", undated: true },
+        ...yearTicks(minY, maxY, 7).map((y) => ({ z: zOfYear(y), label: String(y) })),
+      ]
+    : [];
 
   const holder = document.createElement("div");
   holder.id = "graph-3d";
