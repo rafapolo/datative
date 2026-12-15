@@ -35,6 +35,7 @@ import { execRemoteSQL } from "./lib/duckdb-ssh";
 import { socioNodeId, isMaskedDocument } from "./lib/cnpj-index";
 import { hashCpf, isPersonalDocColumn, sanitizeAnyValue, sanitizeCpfValue, sanitizeRow } from "./lib/cpf-privacy";
 import { CNPJ_DATASETS, type CnpjColumn, type CnpjDatasetEntry } from "../src/cnpj-datasets";
+import { getTableColumns } from "./lib/parquet-store";
 
 function log(...args: unknown[]) {
   console.log(`[${new Date().toISOString().slice(11, 23)}]`, ...args);
@@ -238,6 +239,17 @@ async function rankEntities(): Promise<EntityRank[]> {
 
 // --- Pass 2: precompute each top entity's network ---
 
+// A socios date (DATE → "yyyy-mm-dd", or a yyyymmdd string) as the node's
+// optional `date`; nothing when it's empty or unparseable.
+function dateOf(v: unknown): { date?: string } {
+  if (v == null) return {};
+  const s = String(v).trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return { date: `${m[1]}-${m[2]}-${m[3]}` };
+  m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  return m ? { date: `${m[1]}-${m[2]}-${m[3]}` } : {};
+}
+
 interface GraphNode {
   id: string;
   label: string;
@@ -249,9 +261,40 @@ interface GraphNode {
   // `row` for the client's lookup panel table, but the client must not add it
   // as a visual graph node/edge. Omitted (implicitly true) for every other node.
   inGraph?: boolean;
+  // sócio/empresa nodes from br_me_cnpj.socios: data_entrada_sociedade
+  // (yyyy-mm-dd), so the client's timeline and 3D view can date them too.
+  date?: string;
 }
 interface GraphLink { source: string; target: string }
 interface EntityNetwork { nodes: GraphNode[]; links: GraphLink[] }
+
+// Every dataset's rows carry a date, so the client's timeline can place
+// them: when displayFields has none, add the table's best date column(s)
+// from data/schemas.json — an event date (data_*/dt_*, never a birth date
+// or an administrative one like situação/atualização/carga), else ano(+mes),
+// else a created_at-style registration date, else the generic snapshot
+// "data". Same name test as the client's lookup-sort DATE_COL.
+const DATE_NAME = /data|date|(^|_)dt(_|$)|(^|_)dat(_|$)|^dat[A-Z]|_at$|^year$/i;
+// Birth dates and file/load bookkeeping (extração, atualização, the date a
+// dataset was generated) would place a record at a misleading year.
+const NOT_EVENT_DATE = /nasc|situacao|atualiza|carga|extracao|ingest|update|modific|geracaoconjunto/i;
+function extraDateColumns(ds: CnpjDatasetEntry): string[] {
+  const isDate = (c: string) => (DATE_NAME.test(c) && !NOT_EVENT_DATE.test(c)) || /^ano/i.test(c);
+  if (ds.displayFields.some(isDate)) return [];
+  const [dataset, table] = ds.table.replace(/^basedosdados\./, "").split(".");
+  const cols = getTableColumns(dataset, table) ?? [];
+  const event = cols.find((c) => (/^(data|dt|dat|date)_|_(data|date)$/i.test(c) || /^Dat[A-Z]/.test(c)) && !NOT_EVENT_DATE.test(c));
+  if (event) return [event];
+  const ano = cols.find((c) => /^(ano|year)$/i.test(c)) ?? cols.find((c) => /^ano/i.test(c));
+  if (ano) {
+    const mes = cols.find((c) => /^mes$/i.test(c)) ?? cols.find((c) => /^mes/i.test(c));
+    return mes ? [ano, mes] : [ano];
+  }
+  const created = cols.find((c) => /^(created_at|criado_em|data_cadastro|dt_cadastro)$/i.test(c));
+  if (created) return [created];
+  const snapshot = cols.find((c) => /^(data|date)$/i.test(c));
+  return snapshot ? [snapshot] : [];
+}
 
 function inferNodeFields(ds: CnpjDatasetEntry): { idField: string; labelField: string } {
   return {
@@ -375,14 +418,14 @@ async function buildNetworks(targets: BuildTarget[]): Promise<Map<string, { labe
   // for every company id either side needs.
   const [sociosByEmpresa, sociosByPessoa] = await Promise.all([
     roots.length
-      ? timedBatch("socios por empresa", `SELECT cnpj_basico, nome, documento FROM (
-          SELECT cnpj_basico, nome, documento, row_number() OVER (PARTITION BY cnpj_basico) AS rn
+      ? timedBatch("socios por empresa", `SELECT cnpj_basico, nome, documento, data_entrada_sociedade FROM (
+          SELECT cnpj_basico, nome, documento, data_entrada_sociedade, row_number() OVER (PARTITION BY cnpj_basico) AS rn
           FROM "br_me_cnpj"."socios" WHERE "cnpj_basico" IN (${sqlList(roots)})
         ) WHERE rn <= ${PER_DATASET_LIMIT};`)
       : Promise.resolve([]),
     cpfs.length
-      ? timedBatch("socios por cpf", `SELECT documento, nome, cnpj_basico FROM (
-          SELECT documento, nome, cnpj_basico, row_number() OVER (PARTITION BY documento) AS rn
+      ? timedBatch("socios por cpf", `SELECT documento, nome, cnpj_basico, data_entrada_sociedade FROM (
+          SELECT documento, nome, cnpj_basico, data_entrada_sociedade, row_number() OVER (PARTITION BY documento) AS rn
           FROM "br_me_cnpj"."socios" WHERE "documento" IN (${sqlList(cpfs)})
         ) WHERE rn <= ${PER_DATASET_LIMIT};`)
       : Promise.resolve([]),
@@ -411,7 +454,7 @@ async function buildNetworks(targets: BuildTarget[]): Promise<Map<string, { labe
     const keys = hasMixed ? [...roots, ...cpfs] : roots;
     if (!keys.length) return;
     const { idField, labelField } = inferNodeFields(ds);
-    const columns = [...new Set([...ds.displayFields, idField, labelField, ...ds.cnpjColumns.map((c) => c.name)])];
+    const columns = [...new Set([...ds.displayFields, ...extraDateColumns(ds), idField, labelField, ...ds.cnpjColumns.map((c) => c.name)])];
     try {
       const rows = await timedBatch(ds.id, datasetBatchSQL(ds, columns, keys));
       hits.set(ds.id, groupBy(rows, "__key"));
@@ -447,7 +490,7 @@ async function buildNetworks(targets: BuildTarget[]): Promise<Map<string, { labe
         const nome = String(s.nome ?? "");
         const documento = s.documento != null ? String(s.documento) : null;
         const socioId = socioNodeId(documento, t.rawId, nome);
-        addNode({ id: socioId, label: nome || socioId, type: "socio" });
+        addNode({ id: socioId, label: nome || socioId, type: "socio", ...dateOf(s.data_entrada_sociedade) });
         links.push({ source: t.publicId, target: socioId });
       }
     } else {
@@ -455,8 +498,9 @@ async function buildNetworks(targets: BuildTarget[]): Promise<Map<string, { labe
       label = String(socioRows[0]?.nome ?? sanitizeCpfValue(t.rawId));
       rootNode = { id: t.publicId, label, type: "socio" };
       addNode(rootNode);
+      const entradaOf = new Map(socioRows.map((r) => [String(r.cnpj_basico), r.data_entrada_sociedade]));
       for (const cnpjBasico of new Set(socioRows.map((r) => String(r.cnpj_basico)))) {
-        addNode({ id: cnpjBasico, label: razaoSocial.get(cnpjBasico) ?? cnpjBasico, type: "empresa" });
+        addNode({ id: cnpjBasico, label: razaoSocial.get(cnpjBasico) ?? cnpjBasico, type: "empresa", ...dateOf(entradaOf.get(cnpjBasico)) });
         links.push({ source: t.publicId, target: cnpjBasico });
       }
     }
@@ -587,7 +631,12 @@ async function main() {
   const topIds = new Set([...topEmpresas, ...topPessoas].map(publicIdOf));
   const previousIds = new Set(previous.map((e) => e.id));
   const carried = eligible.filter((r) => previousIds.has(publicIdOf(r)) && !topIds.has(publicIdOf(r)));
-  const top = [...topEmpresas, ...topPessoas, ...carried];
+  // --published-only: rebuild exactly what the site already lists (with
+  // --force, every one of them), adding no new top-N entity.
+  const PUBLISHED_ONLY = args["published-only"] === "true";
+  const top = PUBLISHED_ONLY
+    ? eligible.filter((r) => previousIds.has(publicIdOf(r)))
+    : [...topEmpresas, ...topPessoas, ...carried];
   const reachedIds = new Set(top.map(publicIdOf));
   const unreached = previous.filter((e) => !reachedIds.has(e.id));
   log("previously published", { total: previous.length, carriedOutsideTop: carried.length, notInRanking: unreached.length });
@@ -614,11 +663,17 @@ async function main() {
   log("building", { entities: toBuild.length, skippedExisting: top.length - toBuild.length });
   const datasetCountOf = new Map(top.map((r) => [publicIdOf(r), r.datasetCount]));
   const built = await buildNetworks(toBuild);
+  // A published entity keeps its index label (some were curated through
+  // --cpfs-file); the root node is relabelled to match.
+  const previousLabel = new Map(previous.map((e) => [e.id, e.label]));
   for (const t of toBuild) {
     const result = built.get(t.publicId);
     if (!result) continue;
+    const label = previousLabel.get(t.publicId) ?? result.label;
+    const root = result.network.nodes.find((n) => n.id === t.publicId);
+    if (root) root.label = label;
     writeFileSync(pathOf(t.publicId), JSON.stringify(result.network));
-    index.push({ id: t.publicId, type: t.type, label: result.label, datasetCount: datasetCountOf.get(t.publicId) ?? 0, path: `entities/${t.publicId}.json` });
+    index.push({ id: t.publicId, type: t.type, label, datasetCount: datasetCountOf.get(t.publicId) ?? 0, path: `entities/${t.publicId}.json` });
   }
 
   // A previously published entity the ranking no longer reaches (e.g. its only

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseDateValue, sortRowsNewestFirst } from "../src/lookup-sort";
+import { parseDateValue, sortRowsNewestFirst, rowDateKey } from "../src/lookup-sort";
 
 describe("parseDateValue", () => {
   test("ISO, ISO with time, dd/mm/yyyy and epoch ms", () => {
@@ -57,5 +57,20 @@ describe("sortRowsNewestFirst — source quirks", () => {
       { data_despesa: "2014-01-01", ano: 2014 },
     ];
     expect(sortRowsNewestFirst(rows).map((r) => r.ano)).toEqual([2018, 2014, 2010]);
+  });
+});
+
+describe("rowDateKey picks an event date, never a bookkeeping one", () => {
+  test("skips birth and extraction dates", () => {
+    const rows = [{ data_nascimento: "1960-01-02", data_extracao: "2025-05-01", ano: 2014 }];
+    expect(rowDateKey(rows)!(rows[0])).toBe(20140000);
+  });
+  test("reads *_at, CamelCase Dat… and year columns", () => {
+    const at = [{ last_recibo_at: "2019-03-04T10:00:00" }];
+    expect(rowDateKey(at)!(at[0])).toBe(20190304);
+    const dat = [{ DatGeracaoConjuntoDados: "2025-01-01", DatInicioVigencia: "2021-07-01" }];
+    expect(rowDateKey(dat)!(dat[0])).toBe(20210701);
+    const year = [{ year: 2016 }];
+    expect(rowDateKey(year)!(year[0])).toBe(20160000);
   });
 });

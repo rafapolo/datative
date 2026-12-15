@@ -5,7 +5,9 @@
 
 type Row = Record<string, unknown>;
 
-const DATE_COL = /data|date|(^|_)dt(_|$)|(^|_)dat(_|$)/i;
+const DATE_COL = /data|date|(^|_)dt(_|$)|(^|_)dat(_|$)|^dat[A-Z]|_at$/i;
+// Never date a row by a birth date or by when the file was extracted/updated.
+const NOT_EVENT_DATE = /nasc|situacao|atualiza|carga|extracao|ingest|update|modific|geracaoconjunto/i;
 
 // Returns a sortable number (yyyymmdd-ish) or null when the value isn't a date.
 export function parseDateValue(v: unknown): number | null {
@@ -45,11 +47,11 @@ function yearMonthKey(row: Row, anoCol: string, mesCol?: string): number | null 
 export function rowDateKey(rows: Row[]): ((row: Row) => number | null) | null {
   if (rows.length === 0) return null;
   const cols = Object.keys(rows[0]);
-  const anoCol = cols.find((c) => /^ano/i.test(c));
-  const mesCol = cols.find((c) => /^mes(_|$)/i.test(c));
+  const anoCol = cols.find((c) => /^(ano|year)/i.test(c));
+  const mesCol = cols.find((c) => /^mes/i.test(c));
   const byYear = anoCol ? (r: Row) => yearMonthKey(r, anoCol, mesCol) : null;
   for (const col of cols) {
-    if (!DATE_COL.test(col)) continue;
+    if (!DATE_COL.test(col) || NOT_EVENT_DATE.test(col)) continue;
     let filled = 0;
     let parsed = 0;
     for (const r of rows) {

@@ -5,7 +5,7 @@ import { DEFAULT_STYLES } from "sigma";
 import { defineSigmaOptions } from "sigma/types";
 import { pathCurved, pathLine, pathLoop } from "sigma/rendering";
 import forceAtlas2 from "graphology-layout-forceatlas2";
-import { rowDateKey, sortRowsNewestFirst } from "./lookup-sort";
+import { parseDateValue, rowDateKey, sortRowsNewestFirst } from "./lookup-sort";
 import {
   hiddenNodes,
   leavesUnder,
@@ -26,6 +26,9 @@ interface GraphNode {
   // panel's row table (it still carries `row`), but never add as a visual
   // graph node/edge. Omitted (implicitly true) for every other node.
   inGraph?: boolean;
+  // sócio/empresa nodes: data_entrada_sociedade (yyyy-mm-dd), set by the
+  // generator since 2026-12; older files don't carry it.
+  date?: string;
 }
 
 interface GraphLink {
@@ -100,7 +103,6 @@ let selectedNode: string | null = null;
 let layoutRootId = "";
 type LayoutName =
   | "radial"
-  | "radial-compact"
   | "forceatlas2"
   | "collapsible-tree"
   | "pack"
@@ -118,10 +120,6 @@ function isMobileViewport(): boolean {
   return window.innerWidth <= MOBILE_BREAKPOINT_PX;
 }
 
-// Populated by radialTreeLayout(compact): leaves beyond COMPACT_MAX_LEAVES per hub
-// are hidden (node + incident edges) rather than crammed into the same arc,
-// and one of them is repurposed to display a "+N mais" marker in its place.
-const COMPACT_MAX_LEAVES = 7;
 
 // The layout a page opens with, by how many nodes its graph draws; the
 // select still switches freely afterwards. Measured over all 190 published
@@ -135,7 +133,6 @@ const PACK_FROM_NODES = 60;
 function initialLayout(nodeCount: number): LayoutName {
   return nodeCount < PACK_FROM_NODES ? "radial" : "pack";
 }
-const compactHiddenNodeIds = new Set<string>();
 
 // --- Filters: dataset chips + timeline (see graph-filters.ts) ---
 // filteredOutIds is the one answer to "is this node shown?" for the Sigma
@@ -152,7 +149,6 @@ let graph3d: Graph3DHandle | null = null;
 // Set by init(): remounts Sigma after the 3D view hands the container back.
 let remountSigma: (() => void) | null = null;
 let onFiltersApplied: (() => void) | null = null;
-const compactOverflowLabels = new Map<string, string>();
 
 // Dataset colors injected server-side via window.__DATASET_COLORS
 const DATASET_COLORS: Record<string, string> =
@@ -637,15 +633,7 @@ function ensureGroupNode(
 // angular sector proportional to its subtree weight (1 + descendants), its
 // children split that sector by their own weights, and depth d sits on ring
 // R[d]. Works for root → hub → leaf as well as root → source → hub → leaf.
-//
-// compact: caps visible leaf children per node at COMPACT_MAX_LEAVES —
-// weights are computed from the capped count so a hub with 30 hits doesn't
-// hog more angular room than one with 7. Overflow leaves are hidden (via
-// compactHiddenNodeIds, read by nodeReducer/edgeReducer) and one of them is
-// repurposed in place as a "+N mais" marker (compactOverflowLabels).
-function radialTreeLayout(graph: Graph, compact: boolean) {
-  compactHiddenNodeIds.clear();
-  compactOverflowLabels.clear();
+function radialTreeLayout(graph: Graph) {
 
   const root = layoutRootId;
   if (!root || !graph.hasNode(root)) return;
@@ -656,25 +644,7 @@ function radialTreeLayout(graph: Graph, compact: boolean) {
   const layer1 = children.get(root) ?? [];
   if (layer1.length === 0) return;
 
-  // Visible children per node, after the compact cap on leaf children.
-  const visibleChildren = new Map<string, string[]>();
-  const overflowOf = new Map<string, string[]>();
-  for (const [node, kids] of children) {
-    if (!compact || node === root) {
-      visibleChildren.set(node, kids);
-      continue;
-    }
-    const inner = kids.filter((k) => (children.get(k)?.length ?? 0) > 0);
-    const leaves = kids.filter((k) => (children.get(k)?.length ?? 0) === 0);
-    if (leaves.length <= COMPACT_MAX_LEAVES) {
-      visibleChildren.set(node, kids);
-      continue;
-    }
-    // Keep COMPACT_MAX_LEAVES - 1 leaves plus the marker (the first hidden).
-    const shown = leaves.slice(0, COMPACT_MAX_LEAVES);
-    visibleChildren.set(node, [...inner, ...shown]);
-    overflowOf.set(node, leaves.slice(COMPACT_MAX_LEAVES - 1));
-  }
+  const visibleChildren = children;
 
   const weight = new Map<string, number>();
   const calcWeight = (node: string): number => {
@@ -721,18 +691,6 @@ function radialTreeLayout(graph: Graph, compact: boolean) {
     }
   };
   place(root, 0, -Math.PI / 2, 2 * Math.PI);
-
-  for (const [, hidden] of overflowOf) {
-    const [markerId, ...rest] = hidden;
-    const mx = graph.getNodeAttribute(markerId, "x") as number;
-    const my = graph.getNodeAttribute(markerId, "y") as number;
-    compactOverflowLabels.set(markerId, `+${hidden.length} mais`);
-    for (const id of rest) {
-      compactHiddenNodeIds.add(id);
-      graph.setNodeAttribute(id, "x", mx);
-      graph.setNodeAttribute(id, "y", my);
-    }
-  }
 }
 
 interface RootedTree {
@@ -985,10 +943,6 @@ function runLayout(graph: Graph, _iterations: number, onDone?: () => void) {
   requestAnimationFrame(() => {
     // The 3D view places nodes itself (enter3d).
     if (currentLayout === "3d") return;
-    if (currentLayout !== "radial-compact") {
-      compactHiddenNodeIds.clear();
-      compactOverflowLabels.clear();
-    }
     if (currentLayout === "forceatlas2") {
       const settings = forceAtlas2.inferSettings(graph);
       forceAtlas2.assign(graph, { iterations: 150, settings });
@@ -996,10 +950,8 @@ function runLayout(graph: Graph, _iterations: number, onDone?: () => void) {
       packLayout(graph);
     } else if (currentLayout === "collapsible-tree") {
       collapsibleTreeLayout(graph);
-    } else if (currentLayout === "radial-compact") {
-      radialTreeLayout(graph, true);
     } else {
-      radialTreeLayout(graph, false);
+      radialTreeLayout(graph);
     }
     renderer?.refresh();
     onDone?.();
@@ -2727,20 +2679,9 @@ async function init() {
     },
     nodeReducer: (node, data, attrs) => {
       const res: Partial<NodeDisplayData> & { label?: string | null } = { ...data };
-      let fullLabel = attrs.fullLabel as string | undefined;
+      const fullLabel = attrs.fullLabel as string | undefined;
       if (filteredOutIds.has(node)) return { ...res, visibility: "hidden" };
-      if (currentLayout === "radial-compact" && compactHiddenNodeIds.has(node)) {
-        return { ...res, visibility: "hidden" };
-      }
-      const overflowLabel = currentLayout === "radial-compact"
-        ? compactOverflowLabels.get(node)
-        : undefined;
-      if (overflowLabel) {
-        res.label = overflowLabel;
-        fullLabel = overflowLabel;
-        res.color = "#5a5a6a";
-      }
-      const alwaysShowLabels = currentLayout === "collapsible-tree" || !!overflowLabel;
+      const alwaysShowLabels = currentLayout === "collapsible-tree";
       if (currentLayout === "collapsible-tree") {
         res.labelBackgroundColor = "rgba(6, 8, 18, 0.86)";
         res.labelBackgroundPadding = 4;
@@ -2784,13 +2725,6 @@ async function init() {
       const g = renderer?.getGraph();
       if (g && (filteredOutIds.has(g.source(edge)) || filteredOutIds.has(g.target(edge)))) {
         return { ...res, visibility: "hidden" };
-      }
-      if (currentLayout === "radial-compact" && g) {
-        const src = g.source(edge);
-        const tgt = g.target(edge);
-        if (compactHiddenNodeIds.has(src) || compactHiddenNodeIds.has(tgt)) {
-          return { ...res, visibility: "hidden" };
-        }
       }
       if (currentLayout === "collapsible-tree") {
         res.path = "line";
@@ -2886,6 +2820,16 @@ async function init() {
       nodeYear.set(n.id, year);
       nodeDateKey.set(n.id, k);
     }
+  }
+  // Sócios (on an empresa page) and companies (on a pessoa page) are dated
+  // by when the person joined the company.
+  for (const n of data.nodes) {
+    if (n.datasetId || !n.date || n.inGraph === false || !graph.hasNode(n.id)) continue;
+    const k = parseDateValue(n.date);
+    const year = yearOfKey(k);
+    if (year == null || k == null) continue;
+    nodeYear.set(n.id, year);
+    nodeDateKey.set(n.id, k);
   }
   filterTree = { root: rootId, children: buildRootedTree(graph, rootId).children };
 
@@ -3078,11 +3022,6 @@ const LAYOUTS: Array<{ id: LayoutName; label: string; icon: string }> = [
     icon: '<circle cx="12" cy="12" r="2.6"/><circle cx="12" cy="3.5" r="1.6"/><circle cx="19.4" cy="16.3" r="1.6"/><circle cx="4.6" cy="16.3" r="1.6"/><path d="M12 9.4V5.1M14.3 13.3l3.7 2.1M9.7 13.3 6 15.4"/>',
   },
   {
-    id: "radial-compact",
-    label: "Radial compacto",
-    icon: '<circle cx="12" cy="12" r="2.4"/><circle cx="12" cy="12" r="8.5" stroke-dasharray="2.5 2.5"/><circle cx="12" cy="3.5" r="1.5"/><circle cx="20.5" cy="12" r="1.5"/><circle cx="3.5" cy="12" r="1.5"/>',
-  },
-  {
     id: "collapsible-tree",
     label: "Árvore",
     icon: '<circle cx="4" cy="12" r="2"/><circle cx="13" cy="6" r="1.8"/><circle cx="13" cy="18" r="1.8"/><circle cx="20.5" cy="3.5" r="1.4"/><circle cx="20.5" cy="8.5" r="1.4"/><circle cx="20.5" cy="18" r="1.4"/><path d="M6 12h3V6h2.2M9 12v6h2.2M14.8 6h2l1.7-2.5M16.8 6l1.7 2.5M14.8 18h4.3"/>',
@@ -3204,7 +3143,7 @@ async function enter3d(graph: Graph) {
   }
   const mount = (window as unknown as { __mount3d: (c: HTMLElement, o: Mount3DOptions) => Graph3DHandle }).__mount3d;
 
-  radialTreeLayout(graph, false);
+  radialTreeLayout(graph);
   const tree = filterTree ?? { root: layoutRootId, children: new Map() };
 
   const dated = [...nodeDateKey.entries()].map(([id, k]) => {
