@@ -7,7 +7,10 @@ type Row = Record<string, unknown>;
 
 const DATE_COL = /data|date|(^|_)dt(_|$)|(^|_)dat(_|$)|^dat[A-Z]|_at$/i;
 // Never date a row by a birth date or by when the file was extracted/updated.
-const NOT_EVENT_DATE = /nasc|situacao|atualiza|carga|extracao|ingest|update|modific|geracaoconjunto/i;
+// Nor by an end/expiry date, which can lie in the future (vencimento, fim).
+const NOT_EVENT_DATE = /nasc|situacao|atualiza|carga|extracao|ingest|update|modific|geracaoconjunto|alteracao|vencimento|(^|_)fim|encerramento/i;
+// Year-month columns: ANEEL's AnmPeriodoReferencia ("2024-01"), competência.
+const YEAR_MONTH_COL = /^anm|periodo_?referencia|competencia/i;
 
 // Returns a sortable number (yyyymmdd-ish) or null when the value isn't a date.
 export function parseDateValue(v: unknown): number | null {
@@ -25,6 +28,14 @@ export function parseDateValue(v: unknown): number | null {
   if (m) return +m[1] * 10000 + +m[2] * 100 + +m[3];
   m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
   if (m) return +m[3] * 10000 + +m[2] * 100 + +m[1];
+  // Year-month only ("2024-01", "01/2024").
+  m = s.match(/^(\d{4})-(\d{2})$/);
+  if (m && +m[2] >= 1 && +m[2] <= 12) return +m[1] * 10000 + +m[2] * 100;
+  m = s.match(/^(\d{2})\/(\d{4})$/);
+  if (m && +m[1] >= 1 && +m[1] <= 12) return +m[2] * 10000 + +m[1] * 100;
+  // Year only ("2005": the protocol year in an ANM process number).
+  m = s.match(/^(\d{4})$/);
+  if (m && +m[1] >= 1000) return +m[1] * 10000;
   if (/^\d{12,}$/.test(s)) return parseDateValue(Number(s));
   return null;
 }
@@ -41,17 +52,19 @@ function yearMonthKey(row: Row, anoCol: string, mesCol?: string): number | null 
   return ano * 10000 + (Number.isInteger(mes) && mes >= 1 && mes <= 12 ? mes * 100 : 0);
 }
 
-// Picks how to date a dataset's rows: the first date-named column whose
-// non-empty values mostly parse, falling back to an ano(+mes) pair for rows
-// where that column is empty. null = undated dataset.
+// Picks how to date a dataset's rows: every date-named column whose
+// non-empty values mostly parse, tried in column order per row (the first
+// one filled in wins, so a mostly-null data_publicacao falls through to the
+// next date), then an ano(+mes) pair. null = undated dataset.
 export function rowDateKey(rows: Row[]): ((row: Row) => number | null) | null {
   if (rows.length === 0) return null;
   const cols = Object.keys(rows[0]);
-  const anoCol = cols.find((c) => /^(ano|year)/i.test(c));
-  const mesCol = cols.find((c) => /^mes/i.test(c));
+  const anoCol = cols.find((c) => /^(ano|year)/i.test(c) && !NOT_EVENT_DATE.test(c));
+  const mesCol = cols.find((c) => /^mes/i.test(c) && !NOT_EVENT_DATE.test(c));
   const byYear = anoCol ? (r: Row) => yearMonthKey(r, anoCol, mesCol) : null;
+  const dateCols: string[] = [];
   for (const col of cols) {
-    if (!DATE_COL.test(col) || NOT_EVENT_DATE.test(col)) continue;
+    if (!(DATE_COL.test(col) || YEAR_MONTH_COL.test(col)) || NOT_EVENT_DATE.test(col)) continue;
     let filled = 0;
     let parsed = 0;
     for (const r of rows) {
@@ -60,11 +73,16 @@ export function rowDateKey(rows: Row[]): ((row: Row) => number | null) | null {
       filled++;
       if (parseDateValue(v) != null) parsed++;
     }
-    if (filled > 0 && parsed / filled >= 0.8) {
-      return (r) => parseDateValue(r[col]) ?? byYear?.(r) ?? null;
-    }
+    if (filled > 0 && parsed / filled >= 0.8) dateCols.push(col);
   }
-  return byYear;
+  if (dateCols.length === 0) return byYear;
+  return (r) => {
+    for (const col of dateCols) {
+      const k = parseDateValue(r[col]);
+      if (k != null) return k;
+    }
+    return byYear?.(r) ?? null;
+  };
 }
 
 export function sortRowsNewestFirst<T extends Row>(rows: T[]): T[] {

@@ -6,6 +6,7 @@ describe("parseDateValue", () => {
     expect(parseDateValue("2016-08-03")).toBe(20160803);
     expect(parseDateValue("2024-06-06 00:00:00")).toBe(20240606);
     expect(parseDateValue("07/08/2008")).toBe(20080807);
+    expect(parseDateValue("2005")).toBe(20050000);
     expect(parseDateValue(1425945600000)).toBe(20150310);
   });
   test("non-dates", () => {
@@ -72,5 +73,21 @@ describe("rowDateKey picks an event date, never a bookkeeping one", () => {
     expect(rowDateKey(dat)!(dat[0])).toBe(20210701);
     const year = [{ year: 2016 }];
     expect(rowDateKey(year)!(year[0])).toBe(20160000);
+  });
+});
+
+describe("rowDateKey falls through empty date columns", () => {
+  test("first filled date column wins, then ano", () => {
+    const rows = [
+      { data_publicacao: null, data_inicio_oferta: "2019-05-02", ano: 2018 },
+      { data_publicacao: null, data_inicio_oferta: null, ano: 2017 },
+      { data_publicacao: "2020-01-01", data_inicio_oferta: "2019-05-02", ano: 2018 },
+    ];
+    const key = rowDateKey(rows)!;
+    expect(rows.map(key)).toEqual([20190502, 20170000, 20200101]);
+  });
+  test("year-month periods and no expiry dates", () => {
+    const rows = [{ AnmPeriodoReferencia: "2024-03", data_vencimento: "2031-01-01" }];
+    expect(rowDateKey(rows)!(rows[0])).toBe(20240300);
   });
 });

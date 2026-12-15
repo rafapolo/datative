@@ -18,7 +18,9 @@ export interface FilterState {
 // Dates outside this range are noise in the sources (a "1000-01-01", a
 // "1900-01-01" placeholder) and are treated as undated rather than
 // stretching the timeline across a millennium.
-export const MIN_YEAR = 1950;
+// 1901, not 1900: sources use 1900-01-01 (ANEEL) and 1900-mm-dd (CVM) as
+// "unknown"; real records go back to the 1930s (ANM mining processes).
+export const MIN_YEAR = 1901;
 export function maxYear(): number {
   return new Date().getFullYear() + 1;
 }

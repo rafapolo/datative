@@ -269,31 +269,36 @@ interface GraphLink { source: string; target: string }
 interface EntityNetwork { nodes: GraphNode[]; links: GraphLink[] }
 
 // Every dataset's rows carry a date, so the client's timeline can place
-// them: when displayFields has none, add the table's best date column(s)
-// from data/schemas.json — an event date (data_*/dt_*, never a birth date
-// or an administrative one like situação/atualização/carga), else ano(+mes),
-// else a created_at-style registration date, else the generic snapshot
-// "data". Same name test as the client's lookup-sort DATE_COL.
-const DATE_NAME = /data|date|(^|_)dt(_|$)|(^|_)dat(_|$)|^dat[A-Z]|_at$|^year$/i;
-// Birth dates and file/load bookkeeping (extração, atualização, the date a
-// dataset was generated) would place a record at a misleading year.
-const NOT_EVENT_DATE = /nasc|situacao|atualiza|carga|extracao|ingest|update|modific|geracaoconjunto/i;
+// them: add the table's date columns (from data/schemas.json) that
+// displayFields lacks — up to six event dates (data_*/dt_*, CamelCase
+// Dat…, a year-month period), then ano(+mes)/year, then a created_at-style
+// registration date, then the generic snapshot "data". The client tries
+// them per row in that order (lookup-sort rowDateKey), so a mostly-null
+// first date falls through to the next. Birth dates, end/expiry dates and
+// file bookkeeping (extração, atualização, the date a dataset was
+// generated) never count: they'd put a record at a misleading year.
+const NOT_EVENT_DATE = /nasc|situacao|atualiza|carga|extracao|ingest|update|modific|geracaoconjunto|alteracao|vencimento|(^|_)fim|encerramento/i;
 function extraDateColumns(ds: CnpjDatasetEntry): string[] {
-  const isDate = (c: string) => (DATE_NAME.test(c) && !NOT_EVENT_DATE.test(c)) || /^ano/i.test(c);
-  if (ds.displayFields.some(isDate)) return [];
+  if (ds.eventDateSQL) return []; // dated by its own data_evento expression
   const [dataset, table] = ds.table.replace(/^basedosdados\./, "").split(".");
-  const cols = getTableColumns(dataset, table) ?? [];
-  const event = cols.find((c) => (/^(data|dt|dat|date)_|_(data|date)$/i.test(c) || /^Dat[A-Z]/.test(c)) && !NOT_EVENT_DATE.test(c));
-  if (event) return [event];
+  const cols = (getTableColumns(dataset, table) ?? []).filter((c) => !NOT_EVENT_DATE.test(c));
+  const have = new Set(ds.displayFields);
+  const out: string[] = [];
+  const add = (c: string | undefined) => { if (c && !have.has(c) && !out.includes(c)) out.push(c); };
+  cols
+    .filter((c) => /^(data|dt|dat|date)_|_(data|date)$|^Dat[A-Z]|^Data_|^DT_|^anm|periodo_?referencia|competencia/i.test(c))
+    .slice(0, 6)
+    .forEach(add);
   const ano = cols.find((c) => /^(ano|year)$/i.test(c)) ?? cols.find((c) => /^ano/i.test(c));
   if (ano) {
-    const mes = cols.find((c) => /^mes$/i.test(c)) ?? cols.find((c) => /^mes/i.test(c));
-    return mes ? [ano, mes] : [ano];
+    add(ano);
+    add(cols.find((c) => /^mes$/i.test(c)) ?? cols.find((c) => /^mes/i.test(c)));
   }
-  const created = cols.find((c) => /^(created_at|criado_em|data_cadastro|dt_cadastro)$/i.test(c));
-  if (created) return [created];
-  const snapshot = cols.find((c) => /^(data|date)$/i.test(c));
-  return snapshot ? [snapshot] : [];
+  if (!out.length && ![...have].some((c) => /data|date|^ano/i.test(c))) {
+    add(cols.find((c) => /^(created_at|criado_em|data_cadastro|dt_cadastro)$/i.test(c)));
+    if (!out.length) add(cols.find((c) => /^(data|date)$/i.test(c)));
+  }
+  return out;
 }
 
 function inferNodeFields(ds: CnpjDatasetEntry): { idField: string; labelField: string } {
@@ -359,7 +364,8 @@ function batchKeyExpr(col: CnpjColumn): string {
 // pessoa keys 11-digit CPFs, and only mixed columns can yield the latter.
 function datasetBatchSQL(ds: CnpjDatasetEntry, columns: string[], keys: string[], windowed = true): string {
   const [, dataset, table] = ds.table.split(".");
-  const select = columns.map((c) => `"${c}"`).join(", ");
+  const select = columns.map((c) => `"${c}"`).join(", ") +
+    (ds.eventDateSQL ? `, CAST((${ds.eventDateSQL}) AS VARCHAR) AS "data_evento"` : "");
   // UNION (not ALL): a row matched through two of its columns for the same
   // entity (e.g. CNPJ_FUNDO and CNPJ_ADMIN both its own) is still one row,
   // as it was with the old per-entity `col1 OR col2` filter.
@@ -381,7 +387,7 @@ const BATCH_CONCURRENCY = parseInt(args["batch-concurrency"] ?? "3", 10);
 // on 2026-10-11) remote duckdb fails intermittently on queries that succeed
 // when retried alone: "Out of buffer", "ZSTD Decompression failure" on a
 // parquet file that reads fine, "free(): invalid size".
-const TRANSIENT = /Out of buffer|Decompression failure|free\(\)|invalid size|Out of Memory|exited 255/i;
+const TRANSIENT = /Out of buffer|Decompression failure|free\(\)|invalid size|Out of Memory|exited 255|Could not remove file/i;
 
 async function timedBatch(label: string, sql: string): Promise<Record<string, unknown>[]> {
   for (let attempt = 1; ; attempt++) {
@@ -449,29 +455,45 @@ async function buildNetworks(targets: BuildTarget[]): Promise<Map<string, { labe
 
   // Cross-dataset hits: one batched query per dataset.
   const hits = new Map<string, Map<string, Record<string, unknown>[]>>(); // datasetId → key → rows
+  const failedDatasets: string[] = [];
   await pMap(CNPJ_DATASETS, BATCH_CONCURRENCY, async (ds) => {
     const hasMixed = ds.cnpjColumns.some((c) => c.type === "mixed");
     const keys = hasMixed ? [...roots, ...cpfs] : roots;
     if (!keys.length) return;
     const { idField, labelField } = inferNodeFields(ds);
+    const base = [...ds.displayFields, idField, labelField, ...ds.cnpjColumns.map((c) => c.name)];
     const columns = [...new Set([...ds.displayFields, ...extraDateColumns(ds), idField, labelField, ...ds.cnpjColumns.map((c) => c.name)])];
-    try {
-      const rows = await timedBatch(ds.id, datasetBatchSQL(ds, columns, keys));
+    const run = async (cols: string[]) => {
+      const rows = await timedBatch(ds.id, datasetBatchSQL(ds, cols, keys));
       hits.set(ds.id, groupBy(rows, "__key"));
+    };
+    try {
+      await run(columns);
     } catch (err) {
-      // Same "Out of buffer" risk as the empresas aggregate: retry without the
-      // window function and cap per entity here instead.
-      log("  batch failed, retrying without window", ds.id, String(err).slice(0, 200));
-      try {
-        const rows = await timedBatch(`${ds.id} (sem janela)`, datasetBatchSQL(ds, columns, keys, false));
-        const grouped = groupBy(rows, "__key");
-        for (const [k, list] of grouped) grouped.set(k, list.slice(0, PANEL_LIMIT));
-        hits.set(ds.id, grouped);
-      } catch (err2) {
-        log("  cross-dataset batch FAILED", ds.id, String(err2).slice(0, 200));
+      // data/schemas.json can list a column the live table no longer has
+      // (bndes_operacoes' data_apuracao): drop the added date columns.
+      if (/Referenced column .* not found|does not have a column/i.test(String(err))) {
+        log("  date column missing, retrying without it", ds.id, String(err).slice(0, 160));
+        try {
+          await run([...new Set(base)]);
+          return;
+        } catch (err2) {
+          err = err2;
+        }
       }
+      // No unwindowed fallback any more: on a big table (sih_servicos) it
+      // pulls every matching row and ran Bun out of memory (2026-12-15).
+      // A dataset that fails is recorded, and nothing is written (below).
+      log("  cross-dataset batch FAILED", ds.id, String(err).slice(0, 200));
+      failedDatasets.push(ds.id);
     }
   });
+
+  // A failed dataset would silently drop its rows from every entity file
+  // written below; stop instead and keep the published files as they are.
+  if (failedDatasets.length) {
+    throw new Error(`datasets failed, nothing written: ${failedDatasets.join(", ")} — rerun (lower --batch-concurrency if beelink is under memory pressure)`);
+  }
 
   const out = new Map<string, { label: string; network: EntityNetwork }>();
   for (const t of targets) {

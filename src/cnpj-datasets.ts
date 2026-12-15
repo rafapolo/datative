@@ -29,6 +29,10 @@ export interface CnpjDatasetEntry {
   nodeIdField?: string;
   nodeLabelField?: string;
   relatedLookups?: RelatedLookup[];
+  // SQL expression (generator only) selected as the row's "data_evento",
+  // for tables whose own columns don't date every row. Unqualified column
+  // names refer to the dataset's table; may hold a correlated subquery.
+  eventDateSQL?: string;
 }
 
 export interface RelatedDatasetEntry {
@@ -530,6 +534,17 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     nodeType: "empresa",
     nodeIdField: "cnpj_socia",
     nodeLabelField: "razao_social_socia",
+    // brasil.io's holdings carry no date; the date the owner entered the
+    // company comes from Receita's socios (a PJ sócio's documento is its
+    // root or full CNPJ). 41% of the pairs no longer appear there (the owner
+    // left after brasil.io's 2020 snapshot): those fall back to the owned
+    // establishment's opening date.
+    eventDateSQL: `COALESCE((SELECT min(TRY_CAST(so.data_entrada_sociedade AS DATE)) FROM "br_me_cnpj"."socios" so
+      WHERE so.cnpj_basico = left(lpad(CAST("holdings".cnpj AS VARCHAR), 14, '0'), 8)
+        AND left(regexp_replace(CAST(so.documento AS VARCHAR), '[^0-9]', '', 'g'), 8) = left(lpad(CAST("holdings".cnpj_socia AS VARCHAR), 14, '0'), 8)),
+      (SELECT COALESCE(min(TRY_CAST(e.data_inicio_atividade AS DATE)) FILTER (WHERE e.cnpj = lpad(CAST("holdings".cnpj AS VARCHAR), 14, '0')),
+                       min(TRY_CAST(e.data_inicio_atividade AS DATE)))
+        FROM "br_me_cnpj"."estabelecimentos" e WHERE e.cnpj_basico = left(lpad(CAST("holdings".cnpj AS VARCHAR), 14, '0'), 8)))`,
   },
   {
     id: "brasilio_subsidiarias",
@@ -541,6 +556,17 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     nodeType: "empresa",
     nodeIdField: "cnpj",
     nodeLabelField: "razao_social",
+    // brasil.io's holdings carry no date; the date the owner entered the
+    // company comes from Receita's socios (a PJ sócio's documento is its
+    // root or full CNPJ). 41% of the pairs no longer appear there (the owner
+    // left after brasil.io's 2020 snapshot): those fall back to the owned
+    // establishment's opening date.
+    eventDateSQL: `COALESCE((SELECT min(TRY_CAST(so.data_entrada_sociedade AS DATE)) FROM "br_me_cnpj"."socios" so
+      WHERE so.cnpj_basico = left(lpad(CAST("holdings".cnpj AS VARCHAR), 14, '0'), 8)
+        AND left(regexp_replace(CAST(so.documento AS VARCHAR), '[^0-9]', '', 'g'), 8) = left(lpad(CAST("holdings".cnpj_socia AS VARCHAR), 14, '0'), 8)),
+      (SELECT COALESCE(min(TRY_CAST(e.data_inicio_atividade AS DATE)) FILTER (WHERE e.cnpj = lpad(CAST("holdings".cnpj AS VARCHAR), 14, '0')),
+                       min(TRY_CAST(e.data_inicio_atividade AS DATE)))
+        FROM "br_me_cnpj"."estabelecimentos" e WHERE e.cnpj_basico = left(lpad(CAST("holdings".cnpj AS VARCHAR), 14, '0'), 8)))`,
   },
 
   // --- PGFN · Dívida Ativa da União ---
@@ -610,6 +636,18 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     displayFields: ["cnpj", "nomeRazaoSocialFornecedor", "nomeCnae", "porteEmpresaNome", "habilitadoLicitar", "ativo", "nomeMunicipio", "ufSigla"],
     nodeIdField: "cnpj",
     nodeLabelField: "nomeRazaoSocialFornecedor",
+    // A supplier registry has no date (the SICAF API returns none): use the
+    // supplier's first sale to government, this establishment's when it has
+    // one, else its company's (same CNPJ root). 1,216 of 1,220 published rows.
+    eventDateSQL: `(SELECT COALESCE(min(u.dt) FILTER (WHERE u.doc = regexp_replace(CAST("fornecedores".cnpj AS VARCHAR), '[^0-9]', '', 'g')), min(u.dt)) FROM (
+        SELECT regexp_replace(CAST(cnpj_fornecedor AS VARCHAR), '[^0-9]', '', 'g') doc, CAST(ano AS VARCHAR) dt FROM "br_mgi_compras_publicas"."licitacao_item"
+        UNION ALL SELECT regexp_replace(CAST(cnpj_vencedor AS VARCHAR), '[^0-9]', '', 'g'), CAST(ano AS VARCHAR) FROM "br_mgi_compras_publicas"."compra_sem_licitacao_item"
+        UNION ALL SELECT regexp_replace(CAST(cnpj_cpf_fornecedor AS VARCHAR), '[^0-9]', '', 'g'), CAST(ano AS VARCHAR) FROM "br_mgi_compras_publicas"."pregao_item_oferta"
+        UNION ALL SELECT regexp_replace(CAST(cpf_cnpj_contratado AS VARCHAR), '[^0-9]', '', 'g'), CAST(TRY_CAST(data_assinatura_contrato AS DATE) AS VARCHAR) FROM "br_cgu_licitacao_contrato"."contrato_compra"
+        UNION ALL SELECT regexp_replace(CAST(cpf_cnpj_vencedor AS VARCHAR), '[^0-9]', '', 'g'), CAST(ano AS VARCHAR) FROM "br_cgu_licitacao_contrato"."licitacao_item"
+        UNION ALL SELECT regexp_replace(CAST(cnpj_do_fornecedor AS VARCHAR), '[^0-9]', '', 'g'), CAST(TRY_CAST(data_da_compra AS DATE) AS VARCHAR) FROM "br_saude_bps"."dados"
+        UNION ALL SELECT regexp_replace(CAST(cnpj_cpf_fornecedor AS VARCHAR), '[^0-9]', '', 'g'), CAST(TRY_CAST(data_emissao AS DATE) AS VARCHAR) FROM "br_camara_dados_abertos"."despesa"
+      ) u WHERE u.dt IS NOT NULL AND length(u.doc) = 14 AND left(u.doc, 8) = left(regexp_replace(CAST("fornecedores".cnpj AS VARCHAR), '[^0-9]', '', 'g'), 8))`,
   },
 
   // --- BNDES · Operações Contratadas ---
@@ -831,6 +869,18 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     displayFields: ["cnpj", "nome_razao_social", "nome_cnae", "porte_empresa", "natureza_juridica", "indicador_habilitado_licitar", "indicador_fornecedor_ativo", "nome_municipio", "sigla_uf"],
     nodeIdField: "cnpj",
     nodeLabelField: "nome_razao_social",
+    // A supplier registry has no date (the SICAF API returns none): use the
+    // supplier's first sale to government, this establishment's when it has
+    // one, else its company's (same CNPJ root). 1,216 of 1,220 published rows.
+    eventDateSQL: `(SELECT COALESCE(min(u.dt) FILTER (WHERE u.doc = regexp_replace(CAST("fornecedor".cnpj AS VARCHAR), '[^0-9]', '', 'g')), min(u.dt)) FROM (
+        SELECT regexp_replace(CAST(cnpj_fornecedor AS VARCHAR), '[^0-9]', '', 'g') doc, CAST(ano AS VARCHAR) dt FROM "br_mgi_compras_publicas"."licitacao_item"
+        UNION ALL SELECT regexp_replace(CAST(cnpj_vencedor AS VARCHAR), '[^0-9]', '', 'g'), CAST(ano AS VARCHAR) FROM "br_mgi_compras_publicas"."compra_sem_licitacao_item"
+        UNION ALL SELECT regexp_replace(CAST(cnpj_cpf_fornecedor AS VARCHAR), '[^0-9]', '', 'g'), CAST(ano AS VARCHAR) FROM "br_mgi_compras_publicas"."pregao_item_oferta"
+        UNION ALL SELECT regexp_replace(CAST(cpf_cnpj_contratado AS VARCHAR), '[^0-9]', '', 'g'), CAST(TRY_CAST(data_assinatura_contrato AS DATE) AS VARCHAR) FROM "br_cgu_licitacao_contrato"."contrato_compra"
+        UNION ALL SELECT regexp_replace(CAST(cpf_cnpj_vencedor AS VARCHAR), '[^0-9]', '', 'g'), CAST(ano AS VARCHAR) FROM "br_cgu_licitacao_contrato"."licitacao_item"
+        UNION ALL SELECT regexp_replace(CAST(cnpj_do_fornecedor AS VARCHAR), '[^0-9]', '', 'g'), CAST(TRY_CAST(data_da_compra AS DATE) AS VARCHAR) FROM "br_saude_bps"."dados"
+        UNION ALL SELECT regexp_replace(CAST(cnpj_cpf_fornecedor AS VARCHAR), '[^0-9]', '', 'g'), CAST(TRY_CAST(data_emissao AS DATE) AS VARCHAR) FROM "br_camara_dados_abertos"."despesa"
+      ) u WHERE u.dt IS NOT NULL AND length(u.doc) = 14 AND left(u.doc, 8) = left(regexp_replace(CAST("fornecedor".cnpj AS VARCHAR), '[^0-9]', '', 'g'), 8))`,
   },
   {
     id: "mgi_licitacao_item",
@@ -921,6 +971,9 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     displayFields: ["id_empresa", "nome", "cpf_cnpj"],
     nodeIdField: "id_empresa",
     nodeLabelField: "nome",
+    // The registry has no date; the company's first Senate contract does.
+    eventDateSQL: `(SELECT min(TRY_CAST(c.data_assinatura AS DATE)) FROM "br_senado_dados_abertos_administrativos"."contratacao" c
+      WHERE regexp_replace(CAST(c.cpf_cnpj_empresa AS VARCHAR), '[^0-9]', '', 'g') = regexp_replace(CAST("empresa".cpf_cnpj AS VARCHAR), '[^0-9]', '', 'g'))`,
   },
 
   // --- TSE · candidaturas (CPF completo) e pesquisas eleitorais ---
@@ -1117,6 +1170,13 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     cnpjColumns: [{ name: "cnpj", type: "full" }],
     displayFields: ["cnpj", "nome", "tipo"],
     nodeLabelField: "nome",
+    // The list of responsáveis has no date: the person's own registration
+    // as a portfolio administrator, else the firm's.
+    eventDateSQL: `COALESCE(
+      (SELECT min(TRY_CAST(pf.data_registro AS DATE)) FROM "br_cvm_administradores_carteira"."pessoa_fisica" pf
+        WHERE upper(trim(strip_accents(pf.nome))) = upper(trim(strip_accents("responsavel".nome)))),
+      (SELECT min(TRY_CAST(pj.data_registro AS DATE)) FROM "br_cvm_administradores_carteira"."pessoa_juridica" pj
+        WHERE regexp_replace(CAST(pj.cnpj AS VARCHAR), '[^0-9]', '', 'g') = regexp_replace(CAST("responsavel".cnpj AS VARCHAR), '[^0-9]', '', 'g')))`,
   },
 
   // --- BNDES · demais carteiras ---
@@ -1171,6 +1231,9 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     displayFields: ["cnpj_basico", "nome", "segmento"],
     nodeIdField: "cnpj_basico",
     nodeLabelField: "nome",
+    // The institution list has no date; its first rural credit operation.
+    eventDateSQL: `(SELECT min(TRY_CAST(o.data_emissao AS DATE)) FROM "br_bcb_sicor"."operacao" o
+      WHERE o.cnpj_basico_instituicao_financeira = "instituicao_financeira".cnpj_basico)`,
   },
   {
     id: "sicor_agencia",
@@ -1235,6 +1298,10 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     displayFields: ["laboratorio", "cnpj", "substancia", "produto", "apresentacao", "classe_terapeutica", "registro", "pf_sem_impostos", "pmc_sem_impostos"],
     nodeIdField: "registro",
     nodeLabelField: "produto",
+    // The price list has no date; the product's ANVISA registration does
+    // (first 9 digits of the 13-digit registro).
+    eventDateSQL: `(SELECT min(TRY_STRPTIME(r.DATA_FINALIZACAO_PROCESSO, '%d/%m/%Y'))::DATE FROM "br_anvisa_consultas"."registros" r
+      WHERE r.NUMERO_REGISTRO_PRODUTO = left(CAST("precos".registro AS VARCHAR), 9))`,
   },
   {
     id: "aneel_geracao_distribuida",
@@ -1250,6 +1317,10 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     displayFields: ["CodEmpreendimento", "NomTitularEmpreendimento", "NumCPFCNPJ", "SigAgente", "DscFonteGeracao", "MdaPotenciaInstaladaKW", "NomMunicipio", "SigUF"],
     nodeIdField: "CodEmpreendimento",
     nodeLabelField: "DscFonteGeracao",
+    // The only date in ANEEL's GD file is the registration date (the
+    // connection's, in practice — no separate connection date is published).
+    // 1900-01-01 is the source's placeholder; the client drops years < 1901.
+    eventDateSQL: `TRY_CAST("empreendimento_geracao_distribuida"."DthAtualizaCadastralEmpreend" AS DATE)`,
   },
   {
     id: "aneel_tarifas",
@@ -1280,6 +1351,24 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     cnpjColumns: [{ name: "emp_nu_cpfcnpj", type: "mixed" }],
     displayFields: ["emp_nm_responsavel", "emp_nu_cpfcnpj", "int_qt_vazaomedia", "ing_nm_municipio", "ing_sg_ufmunicipio", "esfera"],
     nodeLabelField: "ing_nm_municipio",
+    // captacoes has no date; br_ana_outorgas.outorgas (rodado's
+    // scripts/scrap/ana_outorgas.py, the same SNIRH base with dates) does.
+    // Same holder and município, the exact outorga by vazão when it matches;
+    // CPFs there are masked, so a CPF matches on its 6 middle digits plus the
+    // name. 99.5% of captacoes match (2026-12-15).
+    eventDateSQL: `(SELECT COALESCE(
+        min(o.out_dt_outorgainicial) FILTER (WHERE o.int_qt_vazaomedia = "captacoes".int_qt_vazaomedia),
+        min(o.out_dt_outorgainicial))
+      FROM "br_ana_outorgas"."outorgas" o
+      WHERE year(o.out_dt_outorgainicial) BETWEEN 1901 AND year(current_date)
+        AND upper(trim(strip_accents(o.ing_nm_municipio))) = upper(trim(strip_accents("captacoes".ing_nm_municipio)))
+        AND CASE length(regexp_replace(CAST("captacoes".emp_nu_cpfcnpj AS VARCHAR), '[^0-9]', '', 'g'))
+          WHEN 14 THEN regexp_replace(CAST(o.emp_nu_cpfcnpj AS VARCHAR), '[^0-9]', '', 'g') = regexp_replace(CAST("captacoes".emp_nu_cpfcnpj AS VARCHAR), '[^0-9]', '', 'g')
+          WHEN 11 THEN regexp_replace(CAST(o.emp_nu_cpfcnpj AS VARCHAR), '[^0-9]', '', 'g') = substr(regexp_replace(CAST("captacoes".emp_nu_cpfcnpj AS VARCHAR), '[^0-9]', '', 'g'), 4, 6)
+            AND upper(trim(strip_accents(o.emp_nm_responsavel))) = upper(trim(strip_accents("captacoes".emp_nm_responsavel)))
+          ELSE regexp_replace(CAST(o.emp_nu_cpfcnpj AS VARCHAR), '[^0-9]', '', 'g') = regexp_replace(CAST("captacoes".emp_nu_cpfcnpj AS VARCHAR), '[^0-9]', '', 'g')
+            AND upper(trim(strip_accents(o.emp_nm_responsavel))) = upper(trim(strip_accents("captacoes".emp_nm_responsavel)))
+          END)`,
   },
   {
     id: "ana_lancamentos",
@@ -1309,6 +1398,12 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     displayFields: ["numeroauto", "nometitular", "cpf_cnpj", "processominerario", "substancia", "valor", "municipio", "uf"],
     nodeIdField: "numeroauto",
     nodeLabelField: "substancia",
+    // Publication year/month, else the year of the collection process
+    // ("950299/2006") when the source left the publication date blank.
+    eventDateSQL: `COALESCE(
+      CASE WHEN regexp_full_match(trim("cfem_cfem_autuacao".anopublicacao), '[0-9]{4}')
+        THEN trim("cfem_cfem_autuacao".anopublicacao) || COALESCE('-' || lpad(CAST(TRY_CAST(TRY_CAST("cfem_cfem_autuacao".mespublicacao AS DOUBLE) AS INTEGER) AS VARCHAR), 2, '0'), '') END,
+      NULLIF(regexp_extract("cfem_cfem_autuacao".processocobranca, '/([0-9]{4})$', 1), ''))`,
   },
   {
     id: "anm_portaria_lavra",
@@ -1319,6 +1414,9 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     displayFields: ["processo", "titular", "cpf_cnpj_do_titular", "fase_atual", "substancia_s", "municipio_s", "situacao"],
     nodeIdField: "processo",
     nodeLabelField: "substancia_s",
+    // No date column; the process number ("826209/2005") carries the year
+    // it was filed.
+    eventDateSQL: `NULLIF(regexp_extract("scm_portaria_de_lavra".processo, '/([0-9]{4})$', 1), '')`,
   },
   {
     id: "anm_alvara_pesquisa",
@@ -1329,6 +1427,9 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     displayFields: ["processo", "titular", "cpf_cnpj_do_titular", "fase_atual", "substancia_s", "municipio_s", "situacao"],
     nodeIdField: "processo",
     nodeLabelField: "substancia_s",
+    // No date column; the process number ("826209/2005") carries the year
+    // it was filed.
+    eventDateSQL: `NULLIF(regexp_extract("scm_alvara_de_pesquisa".processo, '/([0-9]{4})$', 1), '')`,
   },
   {
     id: "anm_requerimento_pesquisa",
@@ -1339,6 +1440,9 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     displayFields: ["processo", "titular", "cpf_cnpj_do_titular", "fase_atual", "substancia_s", "municipio_s", "situacao"],
     nodeIdField: "processo",
     nodeLabelField: "substancia_s",
+    // No date column; the process number ("826209/2005") carries the year
+    // it was filed.
+    eventDateSQL: `NULLIF(regexp_extract("scm_requerimento_de_pesquisa".processo, '/([0-9]{4})$', 1), '')`,
   },
   {
     id: "anm_licenciamento",
@@ -1349,6 +1453,9 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     displayFields: ["processo", "titular", "cpf_cnpj_do_titular", "fase_atual", "substancia_s", "municipio_s", "situacao"],
     nodeIdField: "processo",
     nodeLabelField: "substancia_s",
+    // No date column; the process number ("826209/2005") carries the year
+    // it was filed.
+    eventDateSQL: `NULLIF(regexp_extract("scm_licenciamento".processo, '/([0-9]{4})$', 1), '')`,
   },
 
   // --- Saúde · BPS e Farmácia Popular ---
@@ -1379,6 +1486,9 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     nodeType: "estabelecimento",
     nodeIdField: "codigo_cnes",
     nodeLabelField: "nome_fantasia",
+    // No date in the list; the establishment's first month in CNES.
+    eventDateSQL: `(SELECT strftime(min(make_date(CAST(e.ano AS INTEGER), CAST(e.mes AS INTEGER), 1)), '%Y-%m') FROM "br_ms_cnes"."estabelecimento" e
+      WHERE e.id_estabelecimento_cnes = lpad(CAST("estabelecimentos".codigo_cnes AS VARCHAR), 7, '0'))`,
   },
 
   // --- CGU · terceirizados, Gás do Povo (só o lado empresa) ---
@@ -1413,6 +1523,34 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     displayFields: ["nome", "cnpjcpf", "proponente", "patrocinador", "projetos_count", "projetos_sum", "incentivos_count", "incentivos_sum", "cidade_nome", "uf"],
     nodeIdField: "id",
     nodeLabelField: "nome",
+    // 44% of entidades (ids 120993+, a 2019+ load of donors from the API)
+    // carry no date of their own. Order: the row's last incentive or
+    // registration; else the donor's first receipt in captacoes, where a
+    // CPF arrives masked (***######**) while entidades holds it completed,
+    // so a CPF matches on its 6 middle digits plus the name (a CNPJ on all
+    // 14 digits); else the same donor's legacy record (ids below 120993,
+    // same CNPJ, or CPF plus name) and its incentives up to 2014.
+    // 120,899 → ~184,900 of 217,643 dated (2026-12-15).
+    eventDateSQL: `COALESCE(
+      TRY_CAST("entidades".last_incentivo AS DATE),
+      CAST(TRY_CAST("entidades".created_at AS TIMESTAMP) AS DATE),
+      (SELECT min(c.data_recibo) FROM "br_minc_salic"."captacoes" c
+        WHERE CASE length(regexp_replace("entidades".cnpjcpf, '[^0-9]', '', 'g'))
+          WHEN 14 THEN regexp_replace(c.cgccpf, '[^0-9]', '', 'g') = regexp_replace("entidades".cnpjcpf, '[^0-9]', '', 'g')
+          WHEN 11 THEN regexp_replace(c.cgccpf, '[^0-9]', '', 'g') = substr(regexp_replace("entidades".cnpjcpf, '[^0-9]', '', 'g'), 4, 6)
+            AND upper(trim(strip_accents(c.nome_doador))) = upper(trim(strip_accents("entidades".nome)))
+          WHEN 6 THEN regexp_replace(c.cgccpf, '[^0-9]', '', 'g') = regexp_replace("entidades".cnpjcpf, '[^0-9]', '', 'g')
+            AND upper(trim(strip_accents(c.nome_doador))) = upper(trim(strip_accents("entidades".nome)))
+          ELSE false END),
+      (SELECT min(COALESCE(TRY_CAST(l.last_incentivo AS DATE), CAST(TRY_CAST(l.created_at AS TIMESTAMP) AS DATE),
+                (SELECT min(i.last_recibo_at) FROM "br_minc_salic"."incentivos" i WHERE i.entidade_id = l.id)))
+        FROM "br_minc_salic"."entidades" l
+        WHERE l.id < 120993 AND "entidades".id >= 120993
+          AND regexp_replace(l.cnpjcpf, '[^0-9]', '', 'g') = regexp_replace("entidades".cnpjcpf, '[^0-9]', '', 'g')
+          AND length(regexp_replace(l.cnpjcpf, '[^0-9]', '', 'g')) IN (11, 14)
+          AND (length(regexp_replace(l.cnpjcpf, '[^0-9]', '', 'g')) = 14
+               OR upper(trim(strip_accents(l.nome))) = upper(trim(strip_accents("entidades".nome)))))
+    )`,
   },
   {
     // legado 2000–2016: view que já traz os dois lados de cada incentivo (quem patrocinou, quem propôs)
