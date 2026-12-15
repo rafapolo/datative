@@ -65,12 +65,17 @@ function escapeHtml(s: string): string {
 function textSprite(text: string, scale: number): THREE.Sprite {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
-  const font = "600 44px 'Space Mono', monospace";
+  const font = "700 46px 'Space Mono', monospace";
   ctx.font = font;
   canvas.width = Math.ceil(ctx.measureText(text).width) + 16;
   canvas.height = 60;
   ctx.font = font;
-  ctx.fillStyle = "#8a93b8";
+  // A dark outline keeps the year legible over edges and nodes behind it.
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = "rgba(8, 8, 15, 0.85)";
+  ctx.lineJoin = "round";
+  ctx.strokeText(text, 8, 30);
+  ctx.fillStyle = "#e2e8ff";
   ctx.textBaseline = "middle";
   ctx.fillText(text, 8, 30);
   const texture = new THREE.CanvasTexture(canvas);
@@ -226,26 +231,64 @@ export function mount3d(container: HTMLElement, opts: Mount3DOptions): Graph3DHa
 
   // The time axis runs vertically (y): the camera's default up, so the
   // orbit controls turn the network around time like a turntable. Each
-  // tick is a faint horizontal ring with its year.
+  // tick is a horizontal ring (a band wide enough to read from the framing
+  // distance, over a faint disc marking that year's plane), labelled on
+  // both sides so it still reads after turning the view; a vertical line
+  // through the labels makes the axis itself visible.
+  const R = opts.ringRadius;
   const axis = new THREE.Group();
+  const flat = (mesh: THREE.Mesh, y: number) => {
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.y = y;
+    mesh.renderOrder = -1; // behind the network's transparent edges
+    axis.add(mesh);
+  };
+  const labelScale = Math.max(1, R / 230);
   for (const tick of opts.ticks) {
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(opts.ringRadius, opts.ringRadius * 1.004 + 1.5, 96),
-      new THREE.MeshBasicMaterial({
-        color: 0x2b3352,
-        transparent: true,
-        opacity: 0.6,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
+    flat(
+      new THREE.Mesh(
+        new THREE.RingGeometry(R, R * 1.012 + 2, 128),
+        new THREE.MeshBasicMaterial({
+          color: 0x7486c0,
+          transparent: true,
+          opacity: 0.8,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      ),
+      tick.z,
     );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = tick.z;
-    axis.add(ring);
-    // Labels grow with the network, so they read at the framing distance.
-    const label = textSprite(tick.label, Math.max(1, opts.ringRadius / 300));
-    label.position.set(opts.ringRadius * 1.08, tick.z, 0);
-    axis.add(label);
+    flat(
+      new THREE.Mesh(
+        new THREE.CircleGeometry(R, 96),
+        new THREE.MeshBasicMaterial({
+          color: 0x5a6aa0,
+          transparent: true,
+          opacity: 0.045,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      ),
+      tick.z,
+    );
+    for (const side of [1, -1]) {
+      const label = textSprite(tick.label, labelScale);
+      label.position.set(side * R * 1.12, tick.z, 0);
+      axis.add(label);
+    }
+  }
+  if (opts.ticks.length >= 2) {
+    const ys = opts.ticks.map((t) => t.z);
+    for (const side of [1, -1]) {
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(side * R * 1.012, Math.min(...ys), 0),
+          new THREE.Vector3(side * R * 1.012, Math.max(...ys), 0),
+        ]),
+        new THREE.LineBasicMaterial({ color: 0x7486c0, transparent: true, opacity: 0.6 }),
+      );
+      axis.add(line);
+    }
   }
   fg.scene().add(axis);
 
