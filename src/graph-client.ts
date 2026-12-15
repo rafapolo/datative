@@ -5,7 +5,15 @@ import { DEFAULT_STYLES } from "sigma";
 import { defineSigmaOptions } from "sigma/types";
 import { pathCurved, pathLine, pathLoop } from "sigma/rendering";
 import forceAtlas2 from "graphology-layout-forceatlas2";
-import { sortRowsNewestFirst } from "./lookup-sort";
+import { rowDateKey, sortRowsNewestFirst } from "./lookup-sort";
+import {
+  hiddenNodes,
+  leavesUnder,
+  yearOfKey,
+  yearTicks,
+  type FilterTree,
+} from "./graph-filters";
+import type { Graph3DHandle, Mount3DOptions } from "./graph-3d";
 
 interface GraphNode {
   id: string;
@@ -90,12 +98,14 @@ let renderer: Sigma | null = null;
 let hoveredNode: string | null = null;
 let selectedNode: string | null = null;
 let layoutRootId = "";
-let currentLayout:
+type LayoutName =
   | "radial"
   | "radial-compact"
   | "forceatlas2"
   | "collapsible-tree"
-  | "pack" = "radial";
+  | "pack"
+  | "3d";
+let currentLayout: LayoutName = "radial";
 let currentLookupLimit = 10;
 let currentGraph: Graph | null = null;
 const LOOKUP_LIMIT_OPTIONS = new Set([10, 20, 30, 40]);
@@ -122,10 +132,26 @@ const COMPACT_MAX_LEAVES = 7;
 // Summed score (lower is better): always radial 98.3, always pack 112,
 // this rule 61.9, the best layout picked per network 56.6.
 const PACK_FROM_NODES = 60;
-function initialLayout(nodeCount: number): typeof currentLayout {
+function initialLayout(nodeCount: number): LayoutName {
   return nodeCount < PACK_FROM_NODES ? "radial" : "pack";
 }
 const compactHiddenNodeIds = new Set<string>();
+
+// --- Filters: dataset chips + timeline (see graph-filters.ts) ---
+// filteredOutIds is the one answer to "is this node shown?" for the Sigma
+// reducers, CPU picking and the 3D view; recomputed by applyFilters().
+const filteredOutIds = new Set<string>();
+const hiddenChips = new Set<string>();
+let untilYear: number | null = null;
+const nodeYear = new Map<string, number>();
+// A node's date as yyyymmdd (month precision where the source has it), for
+// placing it along the 3D time axis.
+const nodeDateKey = new Map<string, number>();
+let filterTree: FilterTree | null = null;
+let graph3d: Graph3DHandle | null = null;
+// Set by init(): remounts Sigma after the 3D view hands the container back.
+let remountSigma: (() => void) | null = null;
+let onFiltersApplied: (() => void) | null = null;
 const compactOverflowLabels = new Map<string, string>();
 
 // Dataset colors injected server-side via window.__DATASET_COLORS
@@ -157,7 +183,7 @@ const autoAddedDatasets = new Set<string>();
 const lookupHistory: Array<{ cnpj: string; label: string }> = [];
 let currentLookupCnpj = "";
 let currentLookupLabel = "";
-const DEBUG_LOOKUP = true;
+const DEBUG_LOOKUP = false;
 
 function interpolateColor(c1: string, c2: string, t: number): string {
   const h = (c: string) => parseInt(c.slice(1), 16);
@@ -896,6 +922,8 @@ function packLayout(graph: Graph) {
 
 function runLayout(graph: Graph, _iterations: number, onDone?: () => void) {
   requestAnimationFrame(() => {
+    // The 3D view places nodes itself (enter3d).
+    if (currentLayout === "3d") return;
     if (currentLayout !== "radial-compact") {
       compactHiddenNodeIds.clear();
       compactOverflowLabels.clear();
@@ -1421,6 +1449,180 @@ function injectPanelStyles() {
       font-style: italic;
       padding: 0.4rem 0.2rem;
     }
+    /* Layout rail: icon buttons over the graph's top-left corner. The
+       container already reflows around the docked lookup panel; only the
+       node-details card, when it sits on the left, pushes the rail. */
+    #layout-rail {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 15;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 4px;
+      background: rgba(12, 16, 36, 0.86);
+      border: 1px solid #23234a;
+      border-radius: 10px;
+      backdrop-filter: blur(4px);
+    }
+    .layout-btn {
+      width: 36px;
+      height: 36px;
+      display: grid;
+      place-items: center;
+      color: #8a93b8;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .layout-btn:hover:not(:disabled) { color: #e0e0e0; background: #161c3a; }
+    .layout-btn[aria-pressed="true"] {
+      color: #e8b84b;
+      background: #1a1f3f;
+      border-color: #4a3f1c;
+    }
+    .layout-btn:disabled { opacity: 0.35; cursor: default; }
+    .layout-btn:focus-visible, .gd-chip:focus-visible, .gd-play:focus-visible {
+      outline: 2px solid #e8b84b;
+      outline-offset: 1px;
+    }
+    /* Bottom dock: dataset chips + timeline, over the graph's bottom edge. */
+    /* Anchored left with a cap, so the node-details card (top right, as
+       tall as its content) rarely reaches it. */
+    #graph-dock {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      max-width: 760px;
+      bottom: 10px;
+      z-index: 15;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 7px 9px;
+      background: rgba(12, 16, 36, 0.88);
+      border: 1px solid #23234a;
+      border-radius: 10px;
+      backdrop-filter: blur(4px);
+      font: 0.68rem 'Space Mono', monospace;
+      color: #8a93b8;
+    }
+    /* The node-details card, when it sits on the left (lookup docked
+       right), would cover the rail: move the rail past it. */
+    @media (min-width: ${MOBILE_BREAKPOINT_PX + 1}px) {
+      body[data-details-open][data-lookup-dock="right"] #layout-rail {
+        left: calc(var(--details-w, 0px) + 12px);
+      }
+    }
+    .gd-chips {
+      display: flex;
+      gap: 5px;
+      overflow-x: auto;
+      scrollbar-width: thin;
+      scrollbar-color: #42427a transparent;
+      padding-bottom: 1px;
+    }
+    .gd-chip {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 28px;
+      padding: 0 10px;
+      font: inherit;
+      color: #c8d0e0;
+      background: #12172f;
+      border: 1px solid #2a3155;
+      border-radius: 14px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .gd-chip:hover { border-color: var(--chip-color); }
+    .gd-chip[aria-pressed="false"] { color: #5a6080; background: transparent; }
+    .gd-chip[aria-pressed="false"] .gd-name { text-decoration: line-through; }
+    .gd-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--chip-color);
+    }
+    .gd-chip[aria-pressed="false"] .gd-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--chip-color); }
+    .gd-count { color: #6b7aaa; }
+    .gd-time {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .gd-play {
+      flex: none;
+      width: 32px;
+      height: 32px;
+      font-size: 0.7rem;
+      color: #0a0a18;
+      background: #e8b84b;
+      border: none;
+      border-radius: 50%;
+      cursor: pointer;
+    }
+    .gd-track {
+      position: relative;
+      flex: 1;
+      height: 34px;
+      min-width: 0;
+    }
+    .gd-hist {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    .gd-range {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      background: transparent;
+      -webkit-appearance: none;
+      appearance: none;
+      cursor: ew-resize;
+    }
+    .gd-range::-webkit-slider-runnable-track { height: 100%; background: transparent; }
+    .gd-range::-moz-range-track { height: 100%; background: transparent; }
+    .gd-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 4px;
+      height: 34px;
+      background: #e8b84b;
+      border-radius: 2px;
+      box-shadow: 0 0 0 2px rgba(8, 8, 15, 0.8);
+    }
+    .gd-range::-moz-range-thumb {
+      width: 4px;
+      height: 34px;
+      border: none;
+      background: #e8b84b;
+      border-radius: 2px;
+    }
+    .gd-range:focus-visible { outline: 2px solid #e8b84b; outline-offset: 2px; }
+    .gd-readout { flex: none; white-space: nowrap; }
+    #lookup-fab { bottom: calc(52px + var(--graph-dock-h, 0px)); }
+    #graph-2d {
+      position: absolute;
+      inset: 0;
+    }
+    #graph-3d {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      background: #08080f;
+    }
+    .scene-tooltip .g3d-label, .float-tooltip-kap .g3d-label {
+      font: 500 12px 'Inter', system-ui, sans-serif;
+      color: #e0e0e0;
+    }
     /* Phones: the lookup panel's dock still applies — left/right become
        drawers over the graph (no reflow, too narrow to share), bottom the
        usual bottom sheet. The node-details card takes the opposite side,
@@ -1484,6 +1686,14 @@ function injectPanelStyles() {
       .panel-resizer {
         width: 16px !important;
       }
+      #layout-rail { top: 8px; left: 8px; }
+      .layout-btn { width: 44px; height: 44px; }
+      #graph-dock { left: 6px; right: 6px; bottom: 6px; padding: 6px; }
+      .gd-chip { min-height: 44px; }
+      .gd-play { width: 44px; height: 44px; }
+      .gd-track { height: 44px; }
+      .gd-range::-webkit-slider-thumb { width: 6px; height: 44px; }
+      .gd-range::-moz-range-thumb { width: 6px; height: 44px; }
     }
   `;
   document.head.appendChild(style);
@@ -1676,11 +1886,23 @@ function updateGraphLayout() {
     offset && dock !== "bottom" ? `calc(100% - ${offset}px)` : "";
   container.style.marginBottom =
     offset && dock === "bottom" ? `${offset}px` : "";
-  // resize() alone clears the WebGL canvases (changing their width/height
-  // attributes wipes the drawing buffer) but never redraws — without an
-  // explicit refresh the graph stays blank until something else triggers one.
-  renderer?.resize();
-  renderer?.refresh({ skipIndexation: true });
+  scheduleRendererResize();
+}
+
+// resize() alone clears the WebGL canvases (changing their width/height
+// attributes wipes the drawing buffer) but never redraws — without an
+// explicit refresh the graph stays blank until something else triggers one.
+// Coalesced to one per frame: opening the page and every panel toggle call
+// updateGraphLayout several times in a row, and each resize forces a layout
+// and a full redraw.
+let resizeFrame = 0;
+function scheduleRendererResize() {
+  if (resizeFrame) return;
+  resizeFrame = requestAnimationFrame(() => {
+    resizeFrame = 0;
+    renderer?.resize();
+    renderer?.refresh({ skipIndexation: true });
+  });
 }
 // The lookup panel's default width is vw-based, and the mobile breakpoint
 // changes whether it reflows the graph at all — recompute on every window
@@ -2426,6 +2648,7 @@ async function init() {
     nodeReducer: (node, data, attrs) => {
       const res: Partial<NodeDisplayData> & { label?: string | null } = { ...data };
       let fullLabel = attrs.fullLabel as string | undefined;
+      if (filteredOutIds.has(node)) return { ...res, visibility: "hidden" };
       if (currentLayout === "radial-compact" && compactHiddenNodeIds.has(node)) {
         return { ...res, visibility: "hidden" };
       }
@@ -2479,6 +2702,9 @@ async function init() {
     edgeReducer: (edge, data) => {
       const res: Partial<EdgeDisplayData> = { ...data };
       const g = renderer?.getGraph();
+      if (g && (filteredOutIds.has(g.source(edge)) || filteredOutIds.has(g.target(edge)))) {
+        return { ...res, visibility: "hidden" };
+      }
       if (currentLayout === "radial-compact" && g) {
         const src = g.source(edge);
         const tgt = g.target(edge);
@@ -2523,8 +2749,13 @@ async function init() {
   // context the browser refuses) the dataset tables below still work, so
   // say what's missing instead of spinning for ever.
   let canDraw = hasWebGL();
+  // Sigma gets a stage of its own: kill() empties its container, which
+  // would otherwise take the layout rail, the dock and the 3D view with it.
+  const stage = document.createElement("div");
+  stage.id = "graph-2d";
+  container.prepend(stage);
   const mountRenderer = () => {
-    renderer = new Sigma(graph, container, sigmaSettings);
+    renderer = new Sigma(graph, stage, sigmaSettings);
     // Handle for scripts/test_platforms.py (and the console) to reach the graph.
     (window as unknown as { __sigma: Sigma }).__sigma = renderer;
     bindRenderer(renderer);
@@ -2532,7 +2763,7 @@ async function init() {
     // Sigma never rebuilds its programs, so the graph stayed blank. Allow the
     // restore (preventDefault) and remount a fresh renderer on it.
     let remounting = false;
-    for (const canvas of container.querySelectorAll("canvas")) {
+    for (const canvas of stage.querySelectorAll("canvas")) {
       canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
       canvas.addEventListener("webglcontextrestored", () => {
         if (remounting) return;
@@ -2553,18 +2784,41 @@ async function init() {
     }
   }
 
-  currentLayout = initialLayout(graph.order);
-  runLayout(graph, 200);
+  remountSigma = mountRenderer;
 
-  // Layout select box
-  const layoutSelect = document.getElementById("layout-select") as HTMLSelectElement | null;
-  if (layoutSelect) {
-    layoutSelect.value = currentLayout;
-    layoutSelect.addEventListener("change", () => {
-      currentLayout = layoutSelect.value as typeof currentLayout;
-      runLayout(graph, 200);
-    });
+  // Per-node dates, for the timeline and the 3D time axis. Dated per dataset
+  // over every row (inGraph:false included), the same way the lookup panel
+  // sorts them, so the two agree on which column is a dataset's date.
+  const rowsByDataset = new Map<string, GraphNode[]>();
+  for (const n of data.nodes) {
+    if (!n.datasetId || !n.row) continue;
+    if (!rowsByDataset.has(n.datasetId)) rowsByDataset.set(n.datasetId, []);
+    rowsByDataset.get(n.datasetId)!.push(n);
   }
+  for (const nodes of rowsByDataset.values()) {
+    const key = rowDateKey(nodes.map((n) => n.row!));
+    if (!key) continue;
+    for (const n of nodes) {
+      if (n.inGraph === false || !graph.hasNode(n.id)) continue;
+      const k = key(n.row!);
+      const year = yearOfKey(k);
+      if (year == null || k == null) continue;
+      nodeYear.set(n.id, year);
+      nodeDateKey.set(n.id, k);
+    }
+  }
+  filterTree = { root: rootId, children: buildRootedTree(graph, rootId).children };
+
+  const requested = params.get("layout");
+  currentLayout = isLayoutName(requested) && (requested !== "3d" || canDraw)
+    ? requested
+    : initialLayout(graph.order);
+  const startIn3d = currentLayout === "3d";
+  if (startIn3d) currentLayout = initialLayout(graph.order);
+  runLayout(graph, 200);
+  buildLayoutRail(container, graph, canDraw);
+  buildGraphDock(container, graph);
+  if (startIn3d) void setLayout(graph, "3d");
   const queryLimitSelect = document.getElementById(
     "query-limit-select",
   ) as HTMLSelectElement | null;
@@ -2675,32 +2929,468 @@ async function init() {
       // before treating it as a click on empty space.
       const hit = nodeAtViewport(r, event.x, event.y);
       if (hit) {
-        selectNode(hit);
+        selectNode(hit, graph);
         return;
       }
-      selectedNode = null;
-      r.refresh({ skipIndexation: true });
-      syncLookupRowHighlight();
+      clearSelection();
     });
 
-    r.on("clickNode", ({ node }) => selectNode(node));
-
-    function selectNode(node: string) {
-      selectedNode = selectedNode === node ? null : node;
-      hoveredNode = null;
-      r.refresh({ skipIndexation: true });
-      syncLookupRowHighlight();
-
-      const nodeType = nodeTypeMap.get(node);
-      if (nodeType === "group") {
-        const datasetId = node.startsWith("group:")
-          ? node.split(":").slice(2).join(":")
-          : "";
-        if (datasetId && datasetId !== "socios") focusLookupSection(datasetId);
-      }
-      showNodeDetails(node, graph);
-    }
+    r.on("clickNode", ({ node }) => selectNode(node, graph));
   }
+}
+
+function refreshViews() {
+  renderer?.refresh({ skipIndexation: true });
+  graph3d?.refresh();
+}
+
+function clearSelection() {
+  selectedNode = null;
+  refreshViews();
+  syncLookupRowHighlight();
+}
+
+// A click on a node, in 2D or 3D: toggles the selection, opens the node's
+// details and, for a dataset hub, its section in the lookup panel.
+function selectNode(node: string, graph: Graph) {
+  selectedNode = selectedNode === node ? null : node;
+  hoveredNode = null;
+  refreshViews();
+  syncLookupRowHighlight();
+
+  const nodeType = nodeTypeMap.get(node);
+  if (nodeType === "group") {
+    const datasetId = node.startsWith("group:")
+      ? node.split(":").slice(2).join(":")
+      : "";
+    if (datasetId && datasetId !== "socios") focusLookupSection(datasetId);
+  }
+  showNodeDetails(node, graph);
+}
+
+// --- Filters ---
+
+function applyFilters(graph: Graph) {
+  filteredOutIds.clear();
+  if (filterTree) {
+    const hidden = hiddenNodes(
+      filterTree,
+      graph.nodes(),
+      (id) => nodeTypeMap.get(id) === "group",
+      (id) => nodeYear.get(id) ?? null,
+      { hiddenChips, untilYear },
+    );
+    for (const id of hidden) filteredOutIds.add(id);
+  }
+  if (selectedNode && filteredOutIds.has(selectedNode)) selectedNode = null;
+  if (hoveredNode && filteredOutIds.has(hoveredNode)) hoveredNode = null;
+  refreshViews();
+  syncLookupRowHighlight();
+  onFiltersApplied?.();
+}
+
+// --- Layout rail (icon buttons, replaces the old <select>) ---
+
+const LAYOUTS: Array<{ id: LayoutName; label: string; icon: string }> = [
+  {
+    id: "radial",
+    label: "Radial",
+    icon: '<circle cx="12" cy="12" r="2.6"/><circle cx="12" cy="3.5" r="1.6"/><circle cx="19.4" cy="16.3" r="1.6"/><circle cx="4.6" cy="16.3" r="1.6"/><path d="M12 9.4V5.1M14.3 13.3l3.7 2.1M9.7 13.3 6 15.4"/>',
+  },
+  {
+    id: "radial-compact",
+    label: "Radial compacto",
+    icon: '<circle cx="12" cy="12" r="2.4"/><circle cx="12" cy="12" r="8.5" stroke-dasharray="2.5 2.5"/><circle cx="12" cy="3.5" r="1.5"/><circle cx="20.5" cy="12" r="1.5"/><circle cx="3.5" cy="12" r="1.5"/>',
+  },
+  {
+    id: "collapsible-tree",
+    label: "Árvore",
+    icon: '<circle cx="4" cy="12" r="2"/><circle cx="13" cy="6" r="1.8"/><circle cx="13" cy="18" r="1.8"/><circle cx="20.5" cy="3.5" r="1.4"/><circle cx="20.5" cy="8.5" r="1.4"/><circle cx="20.5" cy="18" r="1.4"/><path d="M6 12h3V6h2.2M9 12v6h2.2M14.8 6h2l1.7-2.5M16.8 6l1.7 2.5M14.8 18h4.3"/>',
+  },
+  {
+    id: "pack",
+    label: "Agrupado",
+    icon: '<circle cx="12" cy="12" r="9.5"/><circle cx="9" cy="10" r="3.6"/><circle cx="15.6" cy="13" r="2.8"/><circle cx="10.6" cy="16.6" r="1.6"/>',
+  },
+  {
+    id: "forceatlas2",
+    label: "Força (ForceAtlas2)",
+    icon: '<circle cx="6" cy="7" r="2"/><circle cx="17" cy="5" r="1.6"/><circle cx="12" cy="13" r="2.4"/><circle cx="5" cy="18" r="1.6"/><circle cx="19" cy="17.5" r="2"/><path d="M7.6 8.4l2.6 2.8M15.9 6.2l-2.8 4.6M10.2 14.6l-3.8 2.5M14.3 13.8l2.8 2.6"/>',
+  },
+  {
+    id: "3d",
+    label: "3D — tempo em profundidade",
+    icon: '<path d="M12 2.8 20 7.2v9.6L12 21.2 4 16.8V7.2z"/><path d="M4 7.2l8 4.4 8-4.4M12 11.6v9.6"/>',
+  },
+];
+
+function isLayoutName(v: string | null): v is LayoutName {
+  return !!v && LAYOUTS.some((l) => l.id === v);
+}
+
+function buildLayoutRail(container: HTMLElement, graph: Graph, canDraw: boolean) {
+  const rail = document.createElement("div");
+  rail.id = "layout-rail";
+  rail.setAttribute("role", "group");
+  rail.setAttribute("aria-label", "Layout do grafo");
+  for (const layout of LAYOUTS) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "layout-btn";
+    button.dataset.layout = layout.id;
+    button.title = layout.label;
+    button.setAttribute("aria-label", layout.label);
+    button.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${layout.icon}</svg>`;
+    if (!canDraw) button.disabled = true;
+    button.addEventListener("click", () => void setLayout(graph, layout.id));
+    rail.appendChild(button);
+  }
+  container.appendChild(rail);
+  syncLayoutRail();
+}
+
+function syncLayoutRail() {
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".layout-btn")) {
+    button.setAttribute("aria-pressed", String(button.dataset.layout === currentLayout));
+  }
+}
+
+let layoutSwitch: Promise<void> = Promise.resolve();
+
+// Switches layout, entering or leaving the 3D view as needed. Serialized, so
+// a double click on 3D can't mount it twice while its bundle downloads.
+function setLayout(graph: Graph, next: LayoutName): Promise<void> {
+  layoutSwitch = layoutSwitch.then(async () => {
+    if (next === currentLayout) return;
+    const was3d = currentLayout === "3d";
+    if (next === "3d") {
+      try {
+        await enter3d(graph);
+      } catch (e) {
+        console.error("[3d]", e);
+        setStatus("Não foi possível abrir a vista 3D.");
+        return;
+      }
+    } else {
+      currentLayout = next;
+      if (was3d) exit3d();
+      runLayout(graph, 200);
+    }
+    const url = new URL(location.href);
+    url.searchParams.set("layout", currentLayout);
+    history.replaceState(null, "", url);
+    syncLayoutRail();
+  });
+  return layoutSwitch;
+}
+
+let graph3dBundle: Promise<void> | null = null;
+
+function load3dBundle(): Promise<void> {
+  const w = window as unknown as {
+    __GRAPH3D_URL__?: string;
+    __mount3d?: unknown;
+  };
+  if (w.__mount3d) return Promise.resolve();
+  graph3dBundle ??= new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = w.__GRAPH3D_URL__ ?? "graph3d.js";
+    script.onload = () => resolve();
+    script.onerror = () => {
+      graph3dBundle = null;
+      script.remove();
+      reject(new Error("graph3d.js não carregou"));
+    };
+    document.head.appendChild(script);
+  });
+  return graph3dBundle;
+}
+
+// The 3D view: the radial layout's x/y, and z from each record's date, so
+// the network becomes a cylinder with time running along its axis. Hubs sit
+// at the median date of what hangs off them; undated records at their hub's.
+async function enter3d(graph: Graph) {
+  const status = startStatusTimer("Carregando 3D…");
+  try {
+    await load3dBundle();
+  } finally {
+    status.stop();
+    setStatus("3D: arraste para girar, role para aproximar · eixo = tempo");
+  }
+  const mount = (window as unknown as { __mount3d: (c: HTMLElement, o: Mount3DOptions) => Graph3DHandle }).__mount3d;
+
+  radialTreeLayout(graph, false);
+  const tree = filterTree ?? { root: layoutRootId, children: new Map() };
+
+  const dated = [...nodeDateKey.entries()].map(([id, k]) => {
+    const y = Math.floor(k / 10000);
+    const m = Math.floor(k / 100) % 100;
+    return [id, y + (m >= 1 && m <= 12 ? (m - 1) / 12 : 0)] as const;
+  });
+  const fracYear = new Map(dated);
+  const years = dated.map(([, y]) => y);
+  const minY = years.length ? Math.floor(Math.min(...years)) : 0;
+  const maxY = years.length ? Math.ceil(Math.max(...years)) : 0;
+  let ringRadius = 200;
+  for (const id of graph.nodes()) {
+    const r = Math.hypot(graph.getNodeAttribute(id, "x") as number, graph.getNodeAttribute(id, "y") as number);
+    ringRadius = Math.max(ringRadius, r);
+  }
+  ringRadius *= 1.06;
+  const depth = Math.max(700, ringRadius * 2.2);
+  const span = Math.max(1, maxY - minY);
+  const zOfYear = (y: number) => years.length ? ((y - minY) / span - 0.5) * depth : 0;
+
+  const z = new Map<string, number>();
+  const placeZ = (id: string, inherited: number): number | null => {
+    const kids = tree.children.get(id) ?? [];
+    const own = fracYear.get(id);
+    const childZs: number[] = [];
+    for (const k of kids) {
+      const kz = placeZ(k, own != null ? zOfYear(own) : inherited);
+      if (kz != null) childZs.push(kz);
+    }
+    let value: number | null = own != null ? zOfYear(own) : null;
+    if (value == null && childZs.length && id !== tree.root) {
+      childZs.sort((a, b) => a - b);
+      value = childZs[childZs.length >> 1];
+    }
+    z.set(id, value ?? inherited);
+    return value;
+  };
+  placeZ(tree.root, 0);
+  // Undated leaves follow their hub (a second pass, now hubs have a z).
+  const followParent = (id: string, parentZ: number) => {
+    if (!fracYear.has(id) && (tree.children.get(id)?.length ?? 0) === 0 && id !== tree.root) {
+      z.set(id, parentZ);
+    }
+    for (const k of tree.children.get(id) ?? []) followParent(k, z.get(id) ?? parentZ);
+  };
+  followParent(tree.root, 0);
+  z.set(tree.root, 0);
+
+  const nodes = graph.nodes().map((id) => ({
+    id,
+    label: String(graph.getNodeAttribute(id, "fullLabel") ?? graph.getNodeAttribute(id, "label") ?? id),
+    color: String(graph.getNodeAttribute(id, "color") ?? "#888"),
+    size: Number(graph.getNodeAttribute(id, "size") ?? 9),
+    x: graph.getNodeAttribute(id, "x") as number,
+    y: graph.getNodeAttribute(id, "y") as number,
+    z: z.get(id) ?? 0,
+  }));
+  const links = graph.edges().map((e) => ({ source: graph.source(e), target: graph.target(e) }));
+  const ticks = years.length ? yearTicks(minY, maxY, 7).map((y) => ({ z: zOfYear(y), label: String(y) })) : [];
+
+  const holder = document.createElement("div");
+  holder.id = "graph-3d";
+  const container = document.getElementById("graph-container")!;
+  container.appendChild(holder);
+  renderer?.kill();
+  renderer = null;
+  currentLayout = "3d";
+  try {
+    graph3d = mount(holder, {
+      nodes,
+      links,
+      ticks,
+      ringRadius,
+      isVisible: (id) => !filteredOutIds.has(id),
+      selectedId: () => selectedNode,
+      onSelect: (id) => (id ? selectNode(id, graph) : clearSelection()),
+    });
+  } catch (e) {
+    holder.remove();
+    currentLayout = initialLayout(graph.order);
+    remountSigma?.();
+    runLayout(graph, 200);
+    throw e;
+  }
+}
+
+function exit3d() {
+  graph3d?.destroy();
+  graph3d = null;
+  document.getElementById("graph-3d")?.remove();
+  remountSigma?.();
+}
+
+// --- Bottom dock: dataset chips + timeline ---
+
+function buildGraphDock(container: HTMLElement, graph: Graph) {
+  const tree = filterTree;
+  if (!tree) return;
+  const dock = document.createElement("div");
+  dock.id = "graph-dock";
+
+  // Chips: one per first-level hub under the root (Sócios, Empresas, a
+  // source like "TSE", or a lone dataset), each switching its subtree.
+  const chipIds = (tree.children.get(tree.root) ?? []).filter(
+    (id) => nodeTypeMap.get(id) === "group",
+  );
+  const chipRow = document.createElement("div");
+  chipRow.className = "gd-chips";
+  chipRow.setAttribute("role", "group");
+  chipRow.setAttribute("aria-label", "Bases no grafo");
+  const chipCount = (id: string) =>
+    leavesUnder(tree, id).filter((leaf) => !filteredOutIds.has(leaf)).length;
+  const chipEls = new Map<string, HTMLButtonElement>();
+  for (const id of chipIds) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "gd-chip";
+    chip.style.setProperty("--chip-color", String(graph.getNodeAttribute(id, "color") ?? "#888"));
+    const label = String(graph.getNodeAttribute(id, "fullLabel") ?? id);
+    chip.innerHTML = '<span class="gd-dot"></span><span class="gd-name"></span><span class="gd-count"></span>';
+    chip.querySelector(".gd-name")!.textContent = label;
+    chip.title = `Mostrar ou esconder ${label}`;
+    chip.addEventListener("click", () => {
+      if (hiddenChips.has(id)) hiddenChips.delete(id);
+      else hiddenChips.add(id);
+      applyFilters(graph);
+    });
+    // Keyboard focus: bring the chip fully into the scrolling row now, so
+    // focus never sits on a chip cut off by the row's edge.
+    chip.addEventListener("focus", () => chip.scrollIntoView({ block: "nearest", inline: "nearest" }));
+    chipRow.appendChild(chip);
+    chipEls.set(id, chip);
+  }
+  if (chipIds.length >= 2) dock.appendChild(chipRow);
+
+  // Timeline: a stacked histogram per year (one colour per dataset), a range
+  // input over it for "up to year", and a replay button.
+  const yearValues = [...nodeYear.values()];
+  const minY = yearValues.length ? Math.min(...yearValues) : 0;
+  const maxY = yearValues.length ? Math.max(...yearValues) : 0;
+  const hasTimeline = new Set(yearValues).size >= 2;
+  const timeRow = document.createElement("div");
+  timeRow.className = "gd-time";
+  const play = document.createElement("button");
+  play.type = "button";
+  play.className = "gd-play";
+  const track = document.createElement("div");
+  track.className = "gd-track";
+  const canvas = document.createElement("canvas");
+  canvas.className = "gd-hist";
+  canvas.setAttribute("aria-hidden", "true");
+  const range = document.createElement("input");
+  range.type = "range";
+  range.className = "gd-range";
+  range.min = String(minY);
+  range.max = String(maxY);
+  range.step = "1";
+  range.value = String(maxY);
+  range.setAttribute("aria-label", "Mostrar registros até o ano");
+  const readout = document.createElement("span");
+  readout.className = "gd-readout";
+  readout.setAttribute("aria-live", "polite");
+  track.append(canvas, range);
+  timeRow.append(play, track, readout);
+  if (hasTimeline) dock.appendChild(timeRow);
+  if (!dock.childElementCount) return;
+  container.appendChild(dock);
+
+  const leafIds = graph.nodes().filter((id) => id !== tree.root && nodeTypeMap.get(id) !== "group");
+  const datedTotal = leafIds.filter((id) => nodeYear.has(id)).length;
+
+  // Per-year counts by colour, for the histogram.
+  const byYear = new Map<number, Map<string, number>>();
+  for (const [id, y] of nodeYear) {
+    const color = String(graph.getNodeAttribute(id, "color") ?? "#888");
+    if (!byYear.has(y)) byYear.set(y, new Map());
+    const m = byYear.get(y)!;
+    m.set(color, (m.get(color) ?? 0) + 1);
+  }
+  const maxCount = Math.max(1, ...[...byYear.values()].map((m) => [...m.values()].reduce((a, b) => a + b, 0)));
+
+  const drawHistogram = () => {
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (!w || !h) return;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+    const n = maxY - minY + 1;
+    const slot = w / n;
+    const barW = Math.max(1, slot - (slot > 4 ? 1 : 0));
+    const limit = untilYear ?? maxY;
+    for (let y = minY; y <= maxY; y++) {
+      const counts = byYear.get(y);
+      if (!counts) continue;
+      let top = h;
+      ctx.globalAlpha = y > limit ? 0.18 : 0.9;
+      for (const [color, c] of [...counts].sort((a, b) => b[1] - a[1])) {
+        const bh = (c / maxCount) * (h - 2);
+        ctx.fillStyle = color;
+        ctx.fillRect((y - minY) * slot, top - bh, barW, bh);
+        top -= bh;
+      }
+    }
+    ctx.globalAlpha = 1;
+  };
+
+  const sync = () => {
+    for (const [id, chip] of chipEls) {
+      chip.setAttribute("aria-pressed", String(!hiddenChips.has(id)));
+      chip.querySelector(".gd-count")!.textContent = String(chipCount(id));
+    }
+    if (!hasTimeline) return;
+    const shownDated = leafIds.filter((id) => nodeYear.has(id) && !filteredOutIds.has(id)).length;
+    const year = untilYear ?? maxY;
+    range.value = String(year);
+    range.setAttribute("aria-valuetext", `até ${year}`);
+    readout.textContent = `até ${year} · ${shownDated}/${datedTotal} datados`;
+    drawHistogram();
+  };
+  onFiltersApplied = sync;
+
+  const setYear = (year: number) => {
+    untilYear = year >= maxY ? null : year;
+    applyFilters(graph);
+  };
+  range.addEventListener("input", () => {
+    stopReplay();
+    setYear(Number(range.value));
+  });
+
+  // Replay: steps a year at a time from the first, ~6 s end to end.
+  let timer: number | null = null;
+  const setPlayIcon = (playing: boolean) => {
+    play.textContent = playing ? "❚❚" : "▶";
+    play.setAttribute("aria-label", playing ? "Pausar a linha do tempo" : "Reproduzir a linha do tempo");
+    play.title = play.getAttribute("aria-label")!;
+  };
+  const stopReplay = () => {
+    if (timer != null) window.clearInterval(timer);
+    timer = null;
+    setPlayIcon(false);
+  };
+  play.addEventListener("click", () => {
+    if (timer != null) {
+      stopReplay();
+      return;
+    }
+    if (untilYear == null) setYear(minY);
+    setPlayIcon(true);
+    timer = window.setInterval(() => {
+      const next = (untilYear ?? maxY) + 1;
+      setYear(next);
+      if (next >= maxY) stopReplay();
+    }, Math.max(90, Math.min(600, 6000 / Math.max(1, maxY - minY))));
+  });
+  setPlayIcon(false);
+
+  // Keeps the "Bases" button clear of the dock, and the histogram crisp.
+  const syncHeight = () => {
+    document.body.style.setProperty("--graph-dock-h", `${dock.offsetHeight}px`);
+    drawHistogram();
+  };
+  new ResizeObserver(syncHeight).observe(dock);
+  syncHeight();
+  sync();
 }
 
 init().catch((e) => {

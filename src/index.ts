@@ -10,6 +10,7 @@ function log(...args: unknown[]) {
 // --- Config ---
 const PORT = parseInt(process.env.PORT ?? "3003", 10);
 const GRAPH_JS_PATH = resolve(import.meta.dir, "../public/graph.js");
+const GRAPH3D_JS_PATH = resolve(import.meta.dir, "../public/graph3d.js");
 const FAVICON_PATH = resolve(import.meta.dir, "../public/favicon.svg");
 const ROBOTS_PATH = resolve(import.meta.dir, "../public/robots.txt");
 const STATIC_DIR = resolve(import.meta.dir, "../static");
@@ -24,6 +25,7 @@ const DEV_LINKS: LinkScheme = {
   home: "/",
   favicon: "/favicon.svg",
   graphJs: "/graph.js",
+  graph3dJs: "/graph3d.js",
   entityHref: (id) => `/?cnpj=${id}`,
 };
 
@@ -54,10 +56,10 @@ Bun.serve({
       }
     }
 
-    // Static JS bundle
-    if (url.pathname === "/graph.js") {
+    // Static JS bundles (graph3d.js: the 3D view, loaded on demand)
+    if (url.pathname === "/graph.js" || url.pathname === "/graph3d.js") {
       try {
-        const js = readFileSync(GRAPH_JS_PATH);
+        const js = readFileSync(url.pathname === "/graph.js" ? GRAPH_JS_PATH : GRAPH3D_JS_PATH);
         return new Response(js, {
           headers: { "Content-Type": "application/javascript; charset=utf-8" },
         });

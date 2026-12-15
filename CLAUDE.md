@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 bun run dev             # development with hot-reload (static server, no SSH)
 bun run start           # production
-bun run build:graph     # rebuild public/graph.js from src/graph-client.ts
+bun run build:graph     # rebuild public/graph.js (src/graph-client.ts) and public/graph3d.js (src/graph-3d.ts)
 bun run build:site      # export the whole site to dist/ (what CI publishes to Pages)
 bun run generate:static # regenerate static/ from beelink (the only thing that talks to live data)
 bun test                # run tests
@@ -53,6 +53,10 @@ Neither ever queries live data — every route/file either serves a hardcoded HT
 **Lookup panel (row table) and graph nodes are decoupled.** The generator fetches up to `--panel-limit` (default 500) rows per dataset for a given entity, but only the first `--per-dataset-limit` (default 15) are drawn as visual graph nodes — the rest carry `inGraph: false` in the JSON. The panel table (built from `data.nodes` in full, in `graph-client.ts`) always shows every fetched row regardless of `inGraph`; the graph-building loops (`init()`'s per-dataset-hub grouping) skip any node with `inGraph === false` entirely — never call `graph.addNode`, never link it to a hub. This exists because a dataset with e.g. 95 hits for a bank would otherwise render as an unreadable starburst if every hit became a node.
 
 **Panel/details panels are swapped from Sigma's usual default:** the lookup panel (per-dataset row tables) docks **left**, the node-details panel (raw attributes of the selected node) docks **right** — both in `injectPanelStyles()` in `graph-client.ts` (fixed `left`/`right`, `translateX` slide direction, and `makeResizable(panel, edge)`'s edge argument all have to agree, since the resize handle must sit on the panel's inner edge facing the graph).
+
+**Layout rail, dataset chips, timeline, 3D.** The old layout `<select>` is gone: `buildLayoutRail()` draws icon buttons over the graph's top-left corner (`?layout=<name>` opens a page in that layout and is kept in the URL). `buildGraphDock()` adds a bottom bar with one chip per first-level hub (switches its whole subtree) and a per-year stacked histogram with an "up to year" range and a replay button. Dates come from `lookup-sort.ts`'s `rowDateKey`, per dataset over every row, client-side — no generator change; years outside 1950..next year count as undated, and undated nodes (sócios, undated datasets) always stay visible. `src/graph-filters.ts` (`hiddenNodes`, pure, tested) is the single "is this node shown?" answer for the Sigma reducers and the 3D view. The 3D layout lives in `src/graph-3d.ts` → `public/graph3d.js`, a separate minified IIFE bundle (three.js + 3d-force-graph, ~1.5 MB) loaded only when picked, via `window.__GRAPH3D_URL__` (content-hashed by `build-site.ts`). It draws fixed positions — radial x/y, z = date, hubs at their leaves' median date — with no force simulation, and Sigma is killed while it's up (one WebGL context at a time, for iOS). Sigma mounts into its own `#graph-2d` div because `Sigma.kill()` empties its container.
+
+**Load performance.** `graph.js` is minified (Sigma 4 alone is ~380 KB of it); the graph page preloads `entities/<id>.json` (`<link rel="preload" as="fetch" crossorigin>`) so the data downloads alongside the bundle; Google Fonts CSS no longer blocks first paint (`media="print"` + `onload`); `updateGraphLayout`'s Sigma resize/redraw is coalesced to one per frame.
 
 **Stack:** TypeScript (strict) · Bun runtime · Sigma 4 · server-rendered HTML shell + static JSON · Portuguese UI.
 

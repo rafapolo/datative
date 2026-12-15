@@ -23,6 +23,7 @@ const ROOT = resolve(import.meta.dir, "..");
 const DIST_DIR = resolve(ROOT, "dist");
 const STATIC_DIR = resolve(ROOT, "static");
 const GRAPH_JS_PATH = resolve(ROOT, "public/graph.js");
+const GRAPH3D_JS_PATH = resolve(ROOT, "public/graph3d.js");
 const FAVICON_PATH = resolve(ROOT, "public/favicon.svg");
 const ROBOTS_PATH = resolve(ROOT, "public/robots.txt");
 
@@ -30,24 +31,25 @@ function log(...args: unknown[]) {
   console.log(`[${new Date().toISOString().slice(11, 23)}]`, ...args);
 }
 
-// graph.js carries a content hash in its URL: the pages reference a fixed
+// The bundles carry a content hash in their URL: the pages reference a fixed
 // path, so without it a browser (or Pages' CDN) keeps serving the previous
 // bundle after a deploy and the new pages run against stale client code.
-function staticLinks(graphJs: string): LinkScheme {
-  const v = createHash("sha256").update(graphJs).digest("hex").slice(0, 10);
+const contentHash = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 10);
+function staticLinks(graphJs: string, graph3dJs: string): LinkScheme {
   return {
     home: "index.html",
     favicon: "favicon.svg",
-    graphJs: `graph.js?v=${v}`,
+    graphJs: `graph.js?v=${contentHash(graphJs)}`,
+    graph3dJs: `graph3d.js?v=${contentHash(graph3dJs)}`,
     entityHref: (id) => `e-${id}.html`,
   };
 }
 
 function main() {
-  if (!existsSync(GRAPH_JS_PATH)) {
-    throw new Error("public/graph.js not found — run `bun run build:graph` first.");
+  for (const p of [GRAPH_JS_PATH, GRAPH3D_JS_PATH]) {
+    if (!existsSync(p)) throw new Error(`${p} not found — run \`bun run build:graph\` first.`);
   }
-  const STATIC_LINKS = staticLinks(readFileSync(GRAPH_JS_PATH, "utf-8"));
+  const STATIC_LINKS = staticLinks(readFileSync(GRAPH_JS_PATH, "utf-8"), readFileSync(GRAPH3D_JS_PATH, "utf-8"));
   const entitiesIndex = loadEntitiesIndex();
   if (entitiesIndex.length === 0) {
     log("WARNING: static/entities-index.json is empty or missing — landing page will show no entities.");
@@ -69,6 +71,7 @@ function main() {
   log(`wrote ${entitiesIndex.length} entity page(s)`);
 
   cpSync(GRAPH_JS_PATH, resolve(DIST_DIR, "graph.js"));
+  cpSync(GRAPH3D_JS_PATH, resolve(DIST_DIR, "graph3d.js"));
   cpSync(FAVICON_PATH, resolve(DIST_DIR, "favicon.svg"));
   cpSync(ROBOTS_PATH, resolve(DIST_DIR, "robots.txt"));
   if (existsSync(resolve(STATIC_DIR, "entities"))) {
@@ -77,7 +80,7 @@ function main() {
   // GitHub Pages otherwise runs dist/ through Jekyll, which ignores files/dirs
   // starting with "_" and can mangle other things; .nojekyll disables that.
   writeFileSync(resolve(DIST_DIR, ".nojekyll"), "");
-  log("copied graph.js, favicon.svg, robots.txt, entities/, .nojekyll");
+  log("copied graph.js, graph3d.js, favicon.svg, robots.txt, entities/, .nojekyll");
   log("done", { outDir: DIST_DIR });
 }
 

@@ -58,6 +58,7 @@ export interface LinkScheme {
   home: string; // nav-brand / breadcrumb "back to landing" href
   favicon: string;
   graphJs: string;
+  graph3dJs: string; // the 3D view's bundle, loaded only when picked
   entityHref: (id: string) => string; // landing row -> that entity's graph page
 }
 
@@ -110,7 +111,11 @@ export function renderGraphLanding(entitiesIndex: EntityIndexEntry[], links: Lin
   <link rel="icon" type="image/svg+xml" href="${escHtml(links.favicon)}">
   <title>DATATIVE</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;1,9..40,300&display=swap">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <!-- Third-party CSS no longer blocks the first paint: it applies once
+       loaded (display=swap already covers the font swap itself). -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;1,9..40,300&display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;1,9..40,300&display=swap"></noscript>
   <style>
     :root {
       --bg: #06060e; --surface: #0d0d20; --border: #1c1c38;
@@ -519,9 +524,17 @@ export function renderGraphPage(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <link rel="icon" type="image/svg+xml" href="${escHtml(links.favicon)}">
+  <!-- Start the network's data download now, in parallel with graph.js,
+       instead of after the bundle has loaded and run (fetchGraph's request,
+       same relative URL: credentials same-origin = crossorigin anonymous). -->
+  <link rel="preload" href="entities/${escHtml(id)}.json" as="fetch" crossorigin="anonymous">
   <title>DATA_ ${escHtml(label)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500&display=swap">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <!-- Third-party CSS no longer blocks the first paint: it applies once
+       loaded (display=swap already covers the font swap itself). -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500&display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500&display=swap"></noscript>
   <style>
     :root {
       --bg: #06060e; --surface: #0d0d20; --border: #1c1c38;
@@ -599,37 +612,6 @@ export function renderGraphPage(
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .control-group {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.35rem;
-      margin-left: auto;
-    }
-    .control-group + .control-group {
-      margin-left: 0.6rem;
-    }
-    .control-label {
-      font-family: 'Space Mono', monospace;
-      font-size: 0.58rem;
-      color: var(--muted);
-      letter-spacing: 0.07em;
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
-    #layout-select, #query-limit-select {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      color: var(--muted);
-      font-family: 'Space Mono', monospace;
-      font-size: 0.6rem;
-      padding: 0.2rem 0.45rem;
-      border-radius: 4px;
-      cursor: pointer;
-      outline: none;
-    }
-    #query-limit-select { min-width: 56px; text-align: center; }
-    #layout-select:hover, #query-limit-select:hover { border-color: var(--gold); color: var(--text); }
-    #layout-select option, #query-limit-select option { background: #0d0d20; }
     #status {
       font-family: 'Space Mono', monospace;
       font-size: 0.6rem;
@@ -751,19 +733,6 @@ export function renderGraphPage(
       .h-brand { font-size: 1rem; }
       .breadcrumb { font-size: 0.56rem; }
       .breadcrumb .bc-current { max-width: 110px; }
-      .control-label { display: none; }
-      /* A 44px touch target: WebKit ignores the height of a natively
-         drawn select, so draw it (and its arrow) ourselves. */
-      #layout-select {
-        font-size: 0.56rem;
-        padding: 0.15rem 1.3rem 0.15rem 0.5rem;
-        min-height: 44px;
-        -webkit-appearance: none;
-        appearance: none;
-        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0l4 5 4-5z' fill='%236b7aaa'/%3E%3C/svg%3E");
-        background-repeat: no-repeat;
-        background-position: right 0.5rem center;
-      }
       footer { padding: 0 0.75rem; }
       #status { max-width: 130px; }
     }
@@ -779,16 +748,6 @@ export function renderGraphPage(
       <span class="bc-sep">›</span>
       <span class="bc-current" id="bc-label">${escHtml(label)}</span>
     </nav>
-    <div class="control-group">
-      <label class="control-label" for="layout-select">Layout</label>
-      <select id="layout-select" class="layout-select">
-        <option value="radial">Radial</option>
-        <option value="radial-compact">Radial Compacto</option>
-        <option value="collapsible-tree">Collapsible Tree</option>
-        <option value="pack">Pack</option>
-        <option value="forceatlas2">Force Atlas 2</option>
-      </select>
-    </div>
   </header>
   <div id="graph-container">
     <div id="loading-overlay">
@@ -808,6 +767,7 @@ export function renderGraphPage(
   </footer>
   <script>
     window.__ENTITY_ID__ = ${JSON.stringify(id)};
+    window.__GRAPH3D_URL__ = ${JSON.stringify(links.graph3dJs)};
     // Lets the client link a CNPJ in a lookup table to that company's own page
     // — only when one was published, and with the same dev/static URL scheme
     // the landing uses (an absolute "/?cnpj=" 404s when the site is served from a subpath).

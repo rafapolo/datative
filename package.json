@@ -5,19 +5,21 @@
   "scripts": {
     "start": "bun run src/index.ts",
     "dev": "bun --watch run src/index.ts",
-    "build:graph": "bun build src/graph-client.ts --outfile public/graph.js --target browser",
+    "build:graph": "bun build src/graph-client.ts --outfile public/graph.js --target browser --minify && bun build src/graph-3d.ts --outfile public/graph3d.js --target browser --format iife --minify",
     "build:site": "bun run scripts/build-site.ts",
     "generate:static": "bun run scripts/generate-static-entities.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "3d-force-graph": "^1.80.3",
     "graphology": "^0.26.0",
     "graphology-layout-forceatlas2": "^0.10.1",
     "sigma": "^4.0.6"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
+    "@types/three": "^0.187.0",
     "typescript": "7.0.2"
   }
 }

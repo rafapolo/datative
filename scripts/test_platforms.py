@@ -174,12 +174,12 @@ def test_graph_comes_back_after_context_loss(pw, url):
         pg = page(b, viewport={"width": 1280, "height": 800})
         pg.goto(url + PAGE)
         ready(pg)
-        pg.evaluate("""window.__c0 = document.querySelector('#graph-container canvas.sigma-nodes');
+        pg.evaluate("""window.__c0 = document.querySelector('#graph-container canvas.sigma-stage');
             window.__x = __c0.getContext('webgl2').getExtension('WEBGL_lose_context'); __x.loseContext()""")
         time.sleep(1)
         pg.evaluate("__x.restoreContext()")
-        pg.wait_for_function("document.querySelector('#graph-container canvas.sigma-nodes') !== __c0", timeout=10000)
-        assert not pg.evaluate("document.querySelector('#graph-container canvas.sigma-nodes').getContext('webgl2').isContextLost()")
+        pg.wait_for_function("document.querySelector('#graph-container canvas.sigma-stage') !== __c0", timeout=10000)
+        assert not pg.evaluate("document.querySelector('#graph-container canvas.sigma-stage').getContext('webgl2').isContextLost()")
         # still interactive: clicking a node shows its details
         assert pg.evaluate("window.__sigma.getGraph().order") > 1
 
@@ -274,7 +274,7 @@ def test_phone_touch_targets(pw, url):
         ready(pg)
         measure = """s => s.map(s => [s, document.querySelector(s).getBoundingClientRect()])
             .filter(([, r]) => r.width < 44 || r.height < 44).map(([s, r]) => s + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))"""
-        small = pg.evaluate(measure, ["#lookup-fab", "#layout-select"])
+        small = pg.evaluate(measure, ["#lookup-fab", ".layout-btn", ".gd-play", ".gd-chip"])
         pg.tap("#lookup-fab")
         time.sleep(0.4)
         small += pg.evaluate("""['#lookup-dock', '#lookup-close']
