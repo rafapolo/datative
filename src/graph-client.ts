@@ -183,7 +183,6 @@ const autoAddedDatasets = new Set<string>();
 const lookupHistory: Array<{ cnpj: string; label: string }> = [];
 let currentLookupCnpj = "";
 let currentLookupLabel = "";
-const DEBUG_LOOKUP = false;
 
 function interpolateColor(c1: string, c2: string, t: number): string {
   const h = (c: string) => parseInt(c.slice(1), 16);
@@ -251,10 +250,6 @@ function startStatusTimer(baseMsg: string) {
   };
 }
 
-function debugLog(...args: unknown[]) {
-  if (!DEBUG_LOOKUP) return;
-  console.log("[lookup-debug]", ...args);
-}
 
 function rowSignature(datasetId: string, row: Record<string, unknown>): string {
   return `${datasetId}|${JSON.stringify(row)}`;
@@ -324,6 +319,77 @@ function syncLookupRowHighlight() {
   }
 }
 
+// Opens or closes a lookup section's body with a slide: its height eases
+// between 0 and its natural size while the table drops in. The duration
+// follows the distance, so a one-row table and a 100-row one move at the
+// same apparent speed (0.16 s up to 0.5 s from ~600 px on). Driven by
+// the Web Animations API, since the body toggles display and an auto height
+// can't be transitioned in CSS (interpolate-size isn't in WebKit/Firefox).
+// prefers-reduced-motion keeps the instant toggle.
+const SECTION_SLIDE_MAX_MS = 500;
+const SECTION_SLIDE_MIN_MS = 160;
+const SECTION_SLIDE_FULL_PX = 600;
+function sectionSlideMs(distancePx: number): number {
+  return Math.round(
+    Math.min(
+      SECTION_SLIDE_MAX_MS,
+      Math.max(SECTION_SLIDE_MIN_MS, (SECTION_SLIDE_MAX_MS * distancePx) / SECTION_SLIDE_FULL_PX),
+    ),
+  );
+}
+const sectionSlides = new WeakMap<HTMLElement, Animation>();
+function setSectionOpen(bodyDiv: HTMLElement, open: boolean) {
+  const header = bodyDiv.previousElementSibling as HTMLElement | null;
+  header?.classList.toggle("expanded", open);
+  const wasOpen = bodyDiv.classList.contains("expanded");
+  const running = sectionSlides.get(bodyDiv);
+  // Height it is at right now, mid-slide included, before cancelling.
+  const fromHeight = wasOpen || running ? bodyDiv.getBoundingClientRect().height : 0;
+  running?.cancel();
+  sectionSlides.delete(bodyDiv);
+  if (open === wasOpen && !running) return;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (open) {
+    bodyDiv.classList.add("expanded");
+    if (reduce) return;
+    const toHeight = bodyDiv.scrollHeight;
+    const duration = sectionSlideMs(toHeight - fromHeight);
+    const slide = bodyDiv.animate(
+      [
+        { height: `${fromHeight}px`, opacity: fromHeight ? 1 : 0.4 },
+        { height: `${toHeight}px`, opacity: 1 },
+      ],
+      { duration, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+    bodyDiv.querySelector(".lookup-table")?.animate(
+      [{ transform: "translateY(-10px)" }, { transform: "none" }],
+      { duration, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+    sectionSlides.set(bodyDiv, slide);
+    slide.finished.then(() => sectionSlides.delete(bodyDiv), () => {});
+    return;
+  }
+  if (reduce || !fromHeight) {
+    bodyDiv.classList.remove("expanded");
+    return;
+  }
+  const slide = bodyDiv.animate(
+    [
+      { height: `${fromHeight}px`, opacity: 1 },
+      { height: "0px", opacity: 0.4 },
+    ],
+    { duration: sectionSlideMs(fromHeight), easing: "cubic-bezier(0.65, 0, 0.35, 1)" },
+  );
+  sectionSlides.set(bodyDiv, slide);
+  slide.finished.then(
+    () => {
+      sectionSlides.delete(bodyDiv);
+      bodyDiv.classList.remove("expanded");
+    },
+    () => {},
+  );
+}
+
 // Expands and scrolls to a dataset's section in the side panel — triggered by
 // clicking that dataset's hub node in the graph (accordion: collapses any
 // other open section, matching the header-click behavior in renderResultSections).
@@ -340,15 +406,12 @@ function focusLookupSection(datasetId: string) {
   for (const openBody of body.querySelectorAll<HTMLElement>(
     ".lookup-section-body.expanded",
   )) {
-    if (openBody !== bodyDiv) openBody.classList.remove("expanded");
+    if (openBody !== bodyDiv) setSectionOpen(openBody, false);
   }
-  for (const openHeader of body.querySelectorAll<HTMLElement>(
-    ".lookup-section-header.expanded",
-  )) {
-    if (openHeader !== header) openHeader.classList.remove("expanded");
+  if (bodyDiv) {
+    ensureLookupTable(bodyDiv);
+    setSectionOpen(bodyDiv, true);
   }
-  if (bodyDiv) ensureLookupTable(bodyDiv);
-  bodyDiv?.classList.add("expanded");
   header?.classList.add("expanded");
   panel.classList.add("open");
   section.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -382,7 +445,6 @@ async function fetchGraph(cnpj: string): Promise<GraphData> {
   // is served at "/" (dev server) or published under a subpath, e.g. GitHub
   // Pages project pages serve at "/<repo>/" (scripts/build-site.ts's output).
   const url = `entities/${cnpj}.json`;
-  debugLog("GET", { url });
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -392,7 +454,6 @@ async function fetchGraph(cnpj: string): Promise<GraphData> {
       console.error(`[fetch] ${res.status} ${url}`, body);
       throw new Error(`API error ${res.status}`);
     }
-    debugLog("GET done", { url, status: res.status });
     return (await res.json()) as GraphData;
   } finally {
     clearTimeout(timer);
@@ -1607,7 +1668,35 @@ function injectPanelStyles() {
       border-radius: 2px;
     }
     .gd-range:focus-visible { outline: 2px solid #e8b84b; outline-offset: 2px; }
-    .gd-readout { flex: none; white-space: nowrap; }
+    .gd-year {
+      flex: none;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-start;
+      line-height: 1;
+      min-width: 3.4em;
+    }
+    .gd-year small {
+      font-size: 0.56rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #6b7aaa;
+    }
+    .gd-year b {
+      font: 700 1.05rem 'Space Mono', monospace;
+      color: #e8b84b;
+      font-variant-numeric: tabular-nums;
+    }
+    /* Cursor at the end = no time filter: the year reads as plain text. */
+    .gd-year.all b { color: #c8d0e0; }
+    .gd-readout {
+      flex: none;
+      white-space: nowrap;
+      color: #6b7aaa;
+      font-variant-numeric: tabular-nums;
+      cursor: help;
+    }
+    .gd-readout b { color: #c8d0e0; font-weight: 700; }
     #lookup-fab { bottom: calc(52px + var(--graph-dock-h, 0px)); }
     #graph-2d {
       position: absolute;
@@ -2343,24 +2432,15 @@ function renderResultSections(
 
     // Toggle body on header click — accordion: keep only one section expanded.
     header.addEventListener("click", () => {
-      debugLog("lookup section click", {
-        datasetId: result.id,
-        datasetLabel: result.label,
-        cnpj,
-      });
       for (const openBody of body.querySelectorAll<HTMLElement>(
         ".lookup-section-body.expanded",
       )) {
-        if (openBody !== bodyDiv) openBody.classList.remove("expanded");
-      }
-      for (const openHeader of body.querySelectorAll<HTMLElement>(
-        ".lookup-section-header.expanded",
-      )) {
-        if (openHeader !== header) openHeader.classList.remove("expanded");
+        if (openBody !== bodyDiv) setSectionOpen(openBody, false);
       }
       ensureLookupTable(bodyDiv);
-      bodyDiv.classList.toggle("expanded");
-      header.classList.toggle("expanded");
+      // Mid-close counts as closed: a click then reopens it.
+      const closing = sectionSlides.has(bodyDiv) && !header.classList.contains("expanded");
+      setSectionOpen(bodyDiv, closing || !bodyDiv.classList.contains("expanded"));
     });
 
     // Auto-expand first dataset that already has hits.
@@ -3115,7 +3195,7 @@ async function enter3d(graph: Graph) {
     await load3dBundle();
   } finally {
     status.stop();
-    setStatus("3D: arraste para girar, role para aproximar · eixo = tempo");
+    setStatus("3D: arraste gira · botão direito move · role aproxima · clique foca · duplo clique enquadra · vertical = tempo");
   }
   const mount = (window as unknown as { __mount3d: (c: HTMLElement, o: Mount3DOptions) => Graph3DHandle }).__mount3d;
 
@@ -3282,9 +3362,15 @@ function buildGraphDock(container: HTMLElement, graph: Graph) {
   range.setAttribute("aria-label", "Mostrar registros até o ano");
   const readout = document.createElement("span");
   readout.className = "gd-readout";
-  readout.setAttribute("aria-live", "polite");
+  readout.title = "Registros com data visíveis até o ano escolhido. Os sem data (sócios, bases sem data) aparecem sempre.";
+  // The year sits right after the play button, bold, so the replay reads as
+  // a counter; the count goes to the end of the row, secondary.
+  const yearLabel = document.createElement("span");
+  yearLabel.className = "gd-year";
+  yearLabel.setAttribute("aria-live", "polite");
+  yearLabel.innerHTML = '<small>até</small><b></b>';
   track.append(canvas, range);
-  timeRow.append(play, track, readout);
+  timeRow.append(play, yearLabel, track, readout);
   if (hasTimeline) dock.appendChild(timeRow);
   if (!dock.childElementCount) return;
   container.appendChild(dock);
@@ -3342,7 +3428,9 @@ function buildGraphDock(container: HTMLElement, graph: Graph) {
     const year = untilYear ?? maxY;
     range.value = String(year);
     range.setAttribute("aria-valuetext", `até ${year}`);
-    readout.textContent = `até ${year} · ${shownDated}/${datedTotal} datados`;
+    yearLabel.querySelector("b")!.textContent = String(year);
+    yearLabel.classList.toggle("all", untilYear == null);
+    readout.innerHTML = `<b>${shownDated}</b> de ${datedTotal} registros`;
     drawHistogram();
   };
   onFiltersApplied = sync;

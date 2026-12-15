@@ -82,7 +82,8 @@ function textSprite(text: string, scale: number): THREE.Sprite {
 }
 
 export function mount3d(container: HTMLElement, opts: Mount3DOptions): Graph3DHandle {
-  const nodes: FgNode[] = opts.nodes.map((n) => ({ ...n, fx: n.x, fy: n.y, fz: n.z }));
+  // The caller's z (time) becomes y, the vertical axis; its y goes to z.
+  const nodes: FgNode[] = opts.nodes.map((n) => ({ ...n, fx: n.x, fy: n.z, fz: n.y }));
   const links: FgLink[] = opts.links.map((l) => ({ ...l }));
   const neighbors = new Map<string, Set<string>>();
   for (const l of opts.links) {
@@ -98,11 +99,30 @@ export function mount3d(container: HTMLElement, opts: Mount3DOptions): Graph3DHa
     if (n.id === sel) return COLOR_SELECTED;
     return neighbors.get(sel)?.has(n.id) ? n.color : COLOR_FADED;
   };
-  const linkColor = (l: FgLink) => {
+  // Edges read against the dark background from any distance: a lighter
+  // blue-gray than the 2D view's, and real thickness (thin cylinders, scaled
+  // to the network's size) instead of 1 px GL lines.
+  const linkTouchesSelection = (l: FgLink) => {
     const sel = opts.selectedId();
-    const touches = sel && (endId(l.source) === sel || endId(l.target) === sel);
-    return touches ? "#6a8ab0" : sel ? "#1e2436" : "#3a4a6a";
+    return !!sel && (endId(l.source) === sel || endId(l.target) === sel);
   };
+  const linkColor = (l: FgLink) => {
+    if (linkTouchesSelection(l)) return "#a9c4ff";
+    return opts.selectedId() ? "#2a3350" : "#93a6d0";
+  };
+  const LINK_WIDTH = Math.max(1, opts.ringRadius / 320);
+  const linkWidth = (l: FgLink) => (linkTouchesSelection(l) ? LINK_WIDTH * 2.2 : LINK_WIDTH);
+
+  // Clicks are told apart from camera drags here, not by the library: it
+  // counts any move with the button down as a drag (one pixel of hand
+  // jitter swallowed the click), and it only hits a node when the ray meets
+  // the sphere exactly. A press that moves under CLICK_SLOP_PX and lasts
+  // under CLICK_MAX_MS is a click, and it picks the nearest visible node
+  // within PICK_RADIUS_PX on screen, like the 2D view's CPU picking.
+  const CLICK_SLOP_PX = 6;
+  const CLICK_MAX_MS = 600;
+  const PICK_RADIUS_PX = 14;
+  let press: { x: number; y: number; t: number } | null = null;
 
   const fg = new ForceGraph3D(container, { controlType: "orbit" })
     .backgroundColor("#08080f")
@@ -115,7 +135,7 @@ export function mount3d(container: HTMLElement, opts: Mount3DOptions): Graph3DHa
     .enableNodeDrag(false)
     // Radial layouts of big networks span thousands of units; keep the
     // spheres readable at the distance the camera ends up at.
-    .nodeRelSize(Math.max(1.6, opts.ringRadius / 400))
+    .nodeRelSize(Math.max(1.6, opts.ringRadius / 260))
     .nodeVal((n) => Math.pow((n as FgNode).size, 2) / 2)
     .nodeOpacity(0.95)
     .nodeColor((n) => nodeColor(n as FgNode))
@@ -130,15 +150,83 @@ export function mount3d(container: HTMLElement, opts: Mount3DOptions): Graph3DHa
         opts.isVisible(endId((l as FgLink).target)),
     )
     .linkColor((l) => linkColor(l as FgLink))
-    .linkOpacity(0.55)
-    .onNodeClick((n) => {
-      const id = (n as FgNode).id;
-      opts.onSelect(opts.selectedId() === id ? null : id);
-    })
-    .onBackgroundClick(() => opts.onSelect(null))
+    .linkWidth((l) => linkWidth(l as FgLink))
+    .linkResolution(4)
+    .linkOpacity(0.85)
+    // Selection goes through the pointer handlers below.
+    .enablePointerInteraction(true)
     .graphData({ nodes, links });
 
-  // The time axis: a faint ring and a year label per tick, centred on it.
+  const nodeAtScreen = (x: number, y: number): FgNode | null => {
+    let best: FgNode | null = null;
+    let bestD = PICK_RADIUS_PX;
+    const cam = fg.camera();
+    for (const n of nodes) {
+      if (!opts.isVisible(n.id)) continue;
+      const p = fg.graph2ScreenCoords(n.fx, n.fy, n.fz);
+      // Behind the camera projects to a mirrored point; skip it.
+      const v = new THREE.Vector3(n.fx, n.fy, n.fz).project(cam);
+      if (v.z > 1) continue;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < bestD) {
+        best = n;
+        bestD = d;
+      }
+    }
+    return best;
+  };
+
+  // Orbit around what was picked: move the controls' target to the node,
+  // keeping the camera's direction and coming a bit closer.
+  const controls = fg.controls() as {
+    target: THREE.Vector3;
+    zoomToCursor?: boolean;
+    screenSpacePanning?: boolean;
+  };
+  controls.zoomToCursor = true;
+  controls.screenSpacePanning = true;
+  const focusOn = (n: FgNode) => {
+    const cam = fg.camera().position;
+    const offset = cam.clone().sub(controls.target);
+    const dist = Math.max(offset.length() * 0.7, opts.ringRadius * 0.35);
+    offset.setLength(dist);
+    fg.cameraPosition(
+      { x: n.fx + offset.x, y: n.fy + offset.y, z: n.fz + offset.z },
+      { x: n.fx, y: n.fy, z: n.fz },
+      700,
+    );
+  };
+
+  const el = fg.renderer().domElement;
+  const onDown = (e: PointerEvent) => {
+    press = e.button === 0 ? { x: e.offsetX, y: e.offsetY, t: performance.now() } : null;
+  };
+  const onUp = (e: PointerEvent) => {
+    const p = press;
+    press = null;
+    if (!p || e.button !== 0) return;
+    if (Math.hypot(e.offsetX - p.x, e.offsetY - p.y) > CLICK_SLOP_PX) return;
+    if (performance.now() - p.t > CLICK_MAX_MS) return;
+    const hit = nodeAtScreen(e.offsetX, e.offsetY);
+    if (!hit) {
+      opts.onSelect(null);
+      return;
+    }
+    const deselect = opts.selectedId() === hit.id;
+    opts.onSelect(deselect ? null : hit.id);
+    if (!deselect) focusOn(hit);
+  };
+  // Double click on empty space: back to the whole network.
+  const onDbl = (e: MouseEvent) => {
+    if (!nodeAtScreen(e.offsetX, e.offsetY)) fg.zoomToFit(600, 40);
+  };
+  el.addEventListener("pointerdown", onDown);
+  el.addEventListener("pointerup", onUp);
+  el.addEventListener("dblclick", onDbl);
+
+  // The time axis runs vertically (y): the camera's default up, so the
+  // orbit controls turn the network around time like a turntable. Each
+  // tick is a faint horizontal ring with its year.
   const axis = new THREE.Group();
   for (const tick of opts.ticks) {
     const ring = new THREE.Mesh(
@@ -151,19 +239,19 @@ export function mount3d(container: HTMLElement, opts: Mount3DOptions): Graph3DHa
         depthWrite: false,
       }),
     );
-    ring.position.z = tick.z;
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = tick.z;
     axis.add(ring);
     // Labels grow with the network, so they read at the framing distance.
     const label = textSprite(tick.label, Math.max(1, opts.ringRadius / 300));
-    label.position.set(opts.ringRadius * 1.08, 0, tick.z);
+    label.position.set(opts.ringRadius * 1.08, tick.z, 0);
     axis.add(label);
   }
   fg.scene().add(axis);
 
-  // Look at the network from the side, so the time axis reads left to right.
+  // Look at the network from the side and a little above.
   const extent = Math.max(opts.ringRadius, ...opts.ticks.map((t) => Math.abs(t.z)), 200);
-  fg.camera().up.set(0, 0, 1);
-  fg.cameraPosition({ x: extent * 2.2, y: -extent * 0.9, z: extent * 0.35 }, { x: 0, y: 0, z: 0 });
+  fg.cameraPosition({ x: extent * 0.9, y: extent * 0.45, z: extent * 2.2 }, { x: 0, y: 0, z: 0 });
   // Then frame whatever is there (bounding box of the nodes), from that side.
   const frame = window.setTimeout(() => fg.zoomToFit(600, 40), 80);
 
@@ -178,10 +266,14 @@ export function mount3d(container: HTMLElement, opts: Mount3DOptions): Graph3DHa
       fg.nodeVisibility(fg.nodeVisibility())
         .linkVisibility(fg.linkVisibility())
         .nodeColor(fg.nodeColor())
-        .linkColor(fg.linkColor());
+        .linkColor(fg.linkColor())
+        .linkWidth(fg.linkWidth());
     },
     destroy() {
       window.clearTimeout(frame);
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("dblclick", onDbl);
       resize.disconnect();
       axis.traverse((o) => {
         const mesh = o as THREE.Mesh;

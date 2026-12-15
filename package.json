@@ -5,7 +5,7 @@
   "scripts": {
     "start": "bun run src/index.ts",
     "dev": "bun --watch run src/index.ts",
-    "build:graph": "bun build src/graph-client.ts --outfile public/graph.js --target browser --minify && bun build src/graph-3d.ts --outfile public/graph3d.js --target browser --format iife --minify",
+    "build:graph": "bun build src/graph-client.ts --outfile public/graph.js --target browser --minify --drop=console && bun build src/graph-3d.ts --outfile public/graph3d.js --target browser --format iife --minify --drop=console",
     "build:site": "bun run scripts/build-site.ts",
     "generate:static": "bun run scripts/generate-static-entities.ts",
     "test": "bun test",
