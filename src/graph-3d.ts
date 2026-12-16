@@ -159,7 +159,7 @@ export function mount3d(container: HTMLElement, opts: Mount3DOptions): Graph3DHa
     .linkColor((l) => linkColor(l as FgLink))
     .linkWidth((l) => linkWidth(l as FgLink))
     .linkResolution(4)
-    .linkOpacity(0.85)
+    .linkOpacity(0.5)
     // Selection goes through the pointer handlers below.
     .enablePointerInteraction(true)
     .graphData({ nodes, links });

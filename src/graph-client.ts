@@ -8,7 +8,6 @@ import forceAtlas2 from "graphology-layout-forceatlas2";
 import { parseDateValue, rowDateKey, sortRowsNewestFirst } from "./lookup-sort";
 import {
   hiddenNodes,
-  leavesUnder,
   yearOfKey,
   yearTicks,
   type FilterTree,
@@ -134,11 +133,11 @@ function initialLayout(nodeCount: number): LayoutName {
   return nodeCount < PACK_FROM_NODES ? "radial" : "pack";
 }
 
-// --- Filters: dataset chips + timeline (see graph-filters.ts) ---
+// --- Filters: timeline (see graph-filters.ts) ---
 // filteredOutIds is the one answer to "is this node shown?" for the Sigma
 // reducers, CPU picking and the 3D view; recomputed by applyFilters().
 const filteredOutIds = new Set<string>();
-const hiddenChips = new Set<string>();
+const hiddenChips = new Set<string>(); // no UI since the chips were removed; graph-filters still takes it
 let untilYear: number | null = null;
 const nodeYear = new Map<string, number>();
 // A node's date as yyyymmdd (month precision where the source has it), for
@@ -1497,11 +1496,11 @@ function injectPanelStyles() {
       border-color: #4a3f1c;
     }
     .layout-btn:disabled { opacity: 0.35; cursor: default; }
-    .layout-btn:focus-visible, .gd-chip:focus-visible, .gd-play:focus-visible {
+    .layout-btn:focus-visible, .gd-play:focus-visible {
       outline: 2px solid #e8b84b;
       outline-offset: 1px;
     }
-    /* Bottom dock: dataset chips + timeline, over the graph's bottom edge. */
+    /* Bottom dock: timeline, over the graph's bottom edge. */
     /* Anchored left with a cap, so the node-details card (top right, as
        tall as its content) rarely reaches it. */
     #graph-dock {
@@ -1529,40 +1528,6 @@ function injectPanelStyles() {
         left: calc(var(--details-w, 0px) + 12px);
       }
     }
-    .gd-chips {
-      display: flex;
-      gap: 5px;
-      overflow-x: auto;
-      scrollbar-width: thin;
-      scrollbar-color: #42427a transparent;
-      padding-bottom: 1px;
-    }
-    .gd-chip {
-      flex: none;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      min-height: 28px;
-      padding: 0 10px;
-      font: inherit;
-      color: #c8d0e0;
-      background: #12172f;
-      border: 1px solid #2a3155;
-      border-radius: 14px;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .gd-chip:hover { border-color: var(--chip-color); }
-    .gd-chip[aria-pressed="false"] { color: #5a6080; background: transparent; }
-    .gd-chip[aria-pressed="false"] .gd-name { text-decoration: line-through; }
-    .gd-dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background: var(--chip-color);
-    }
-    .gd-chip[aria-pressed="false"] .gd-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--chip-color); }
-    .gd-count { color: #6b7aaa; }
     .gd-time {
       display: flex;
       align-items: center;
@@ -1730,7 +1695,6 @@ function injectPanelStyles() {
       #layout-rail { top: 8px; left: 8px; }
       .layout-btn { width: 44px; height: 44px; }
       #graph-dock { left: 6px; right: 6px; bottom: 6px; padding: 6px; }
-      .gd-chip { min-height: 44px; }
       .gd-play { width: 44px; height: 44px; }
       .gd-track { height: 44px; }
       .gd-range::-webkit-slider-thumb { width: 6px; height: 44px; }
@@ -3223,47 +3187,13 @@ function exit3d() {
   remountSigma?.();
 }
 
-// --- Bottom dock: dataset chips + timeline ---
+// --- Bottom dock: timeline ---
 
 function buildGraphDock(container: HTMLElement, graph: Graph) {
   const tree = filterTree;
   if (!tree) return;
   const dock = document.createElement("div");
   dock.id = "graph-dock";
-
-  // Chips: one per first-level hub under the root (Sócios, Empresas, a
-  // source like "TSE", or a lone dataset), each switching its subtree.
-  const chipIds = (tree.children.get(tree.root) ?? []).filter(
-    (id) => nodeTypeMap.get(id) === "group",
-  );
-  const chipRow = document.createElement("div");
-  chipRow.className = "gd-chips";
-  chipRow.setAttribute("role", "group");
-  chipRow.setAttribute("aria-label", "Bases no grafo");
-  const chipCount = (id: string) =>
-    leavesUnder(tree, id).filter((leaf) => !filteredOutIds.has(leaf)).length;
-  const chipEls = new Map<string, HTMLButtonElement>();
-  for (const id of chipIds) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "gd-chip";
-    chip.style.setProperty("--chip-color", String(graph.getNodeAttribute(id, "color") ?? "#888"));
-    const label = String(graph.getNodeAttribute(id, "fullLabel") ?? id);
-    chip.innerHTML = '<span class="gd-dot"></span><span class="gd-name"></span><span class="gd-count"></span>';
-    chip.querySelector(".gd-name")!.textContent = label;
-    chip.title = `Mostrar ou esconder ${label}`;
-    chip.addEventListener("click", () => {
-      if (hiddenChips.has(id)) hiddenChips.delete(id);
-      else hiddenChips.add(id);
-      applyFilters(graph);
-    });
-    // Keyboard focus: bring the chip fully into the scrolling row now, so
-    // focus never sits on a chip cut off by the row's edge.
-    chip.addEventListener("focus", () => chip.scrollIntoView({ block: "nearest", inline: "nearest" }));
-    chipRow.appendChild(chip);
-    chipEls.set(id, chip);
-  }
-  if (chipIds.length >= 2) dock.appendChild(chipRow);
 
   // Timeline: a stacked histogram per year (one colour per dataset), a range
   // input over it for "up to year", and a replay button.
@@ -3348,10 +3278,6 @@ function buildGraphDock(container: HTMLElement, graph: Graph) {
   };
 
   const sync = () => {
-    for (const [id, chip] of chipEls) {
-      chip.setAttribute("aria-pressed", String(!hiddenChips.has(id)));
-      chip.querySelector(".gd-count")!.textContent = String(chipCount(id));
-    }
     if (!hasTimeline) return;
     const shownDated = leafIds.filter((id) => nodeYear.has(id) && !filteredOutIds.has(id)).length;
     const year = untilYear ?? maxY;

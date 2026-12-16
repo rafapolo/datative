@@ -274,7 +274,7 @@ def test_phone_touch_targets(pw, url):
         ready(pg)
         measure = """s => s.map(s => [s, document.querySelector(s).getBoundingClientRect()])
             .filter(([, r]) => r.width < 44 || r.height < 44).map(([s, r]) => s + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))"""
-        small = pg.evaluate(measure, ["#lookup-fab", ".layout-btn", ".gd-play", ".gd-chip"])
+        small = pg.evaluate(measure, ["#lookup-fab", ".layout-btn", ".gd-play"])
         pg.tap("#lookup-fab")
         time.sleep(0.4)
         small += pg.evaluate("""['#lookup-dock', '#lookup-close']
