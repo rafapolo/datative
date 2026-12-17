@@ -25,6 +25,18 @@ function sshArgs(): string[] {
   ];
 }
 
+// Every remote duckdb process spills to <db>.tmp/ by default, and concurrent
+// processes on the same database file then clobber each other's spill files
+// ("Could not read enough bytes from file .../duckdb_temp_storage_DEFAULT-0.tmp",
+// sih_servicos, 2026-12-15 and 12-17). A private temp directory per process
+// keeps them apart (on disk: the beelink /tmp is RAM); duckdb removes it when
+// the process ends cleanly.
+let tempSeq = 0;
+function withPrivateTemp(sql: string): string {
+  const dir = `/home/polo/scrap_tmp/duckdb_tmp/datative_${process.pid}_${Date.now()}_${tempSeq++}`;
+  return `SET temp_directory='${dir}';\n${sql}`;
+}
+
 export function execRemoteSQL(sql: string): Promise<Record<string, unknown>[]> {
   return new Promise((resolvePromise, reject) => {
     const proc = spawn("ssh", sshArgs(), { stdio: ["pipe", "pipe", "pipe"] });
@@ -49,7 +61,7 @@ export function execRemoteSQL(sql: string): Promise<Record<string, unknown>[]> {
         reject(new Error(`failed to parse duckdb JSON output: ${(err as Error).message}\n${stderr}`));
       }
     });
-    proc.stdin.write(sql);
+    proc.stdin.write(withPrivateTemp(sql));
     proc.stdin.end();
   });
 }
@@ -97,7 +109,7 @@ export function execRemoteSQLMulti(sqls: string[]): Promise<Record<string, unkno
         reject(new Error(`failed to parse duckdb JSON output: ${(err as Error).message}\n${stderr}`));
       }
     });
-    proc.stdin.write(joined);
+    proc.stdin.write(withPrivateTemp(joined));
     proc.stdin.end();
   });
 }
