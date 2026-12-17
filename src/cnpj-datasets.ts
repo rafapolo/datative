@@ -1566,6 +1566,11 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     nodeType: "doacao",
     nodeIdField: "incentivo_id",
     nodeLabelField: "projeto",
+    // A PRONAC starts with its project's year (153723 → 2015): a year for the
+    // incentives with no recibo. Never later than a recibo's year (checked on
+    // the 160k with one: same year in half, 1–5 years after in the rest).
+    eventDateSQL: `CASE WHEN regexp_matches("incentivos_detalhe".pronac, '^[0-9]{6}$')
+      THEN CAST(2000 + CAST(left("incentivos_detalhe".pronac, 2) AS INTEGER) AS VARCHAR) END`,
   },
   {
     id: "minc_salic_projetos",
