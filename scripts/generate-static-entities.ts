@@ -381,7 +381,7 @@ function datasetBatchSQL(ds: CnpjDatasetEntry, columns: string[], keys: string[]
 }
 
 // Batched scans are heavy, so fewer run at once than the ranking's CONCURRENCY.
-const BATCH_CONCURRENCY = parseInt(args["batch-concurrency"] ?? "3", 10);
+const BATCH_CONCURRENCY = parseInt(args["batch-concurrency"] ?? "1", 10);
 
 // Under memory pressure (beelink is shared — another DuckDB there held 9 GB
 // on 2026-10-11) remote duckdb fails intermittently on queries that succeed
