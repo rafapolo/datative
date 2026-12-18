@@ -322,7 +322,7 @@ function safeNodeIdAndLabel(
   const docColumns = ds.cnpjColumns.map((c) => c.name);
   const rawId = row[idField] ?? fallbackIndex;
   const idValue = isPersonalDocColumn(idField, docColumns) ? sanitizeCpfValue(rawId) : sanitizeAnyValue(rawId, idField);
-  const nodeId = ds.nodeIdPerRow ? `${ds.id}:${idValue}:${fallbackIndex}` : `${ds.id}:${idValue}`;
+  const nodeId = `${ds.id}:${idValue}`;
   const rawLabel = row[labelField];
   const labelValue = isPersonalDocColumn(labelField, docColumns) ? sanitizeCpfValue(rawLabel) : sanitizeAnyValue(rawLabel, labelField);
   const nodeLabel = String(labelValue ?? nodeId);
@@ -532,11 +532,23 @@ async function buildNetworks(targets: BuildTarget[]): Promise<Map<string, { labe
       if (!rows) continue;
       const { idField, labelField } = inferNodeFields(ds);
       const docColumns = ds.cnpjColumns.map((c) => c.name);
+      // The id column isn't unique in many tables (or falls back to the CNPJ
+      // column): a row that only repeats an id is a different record and gets
+      // a suffix; only a row identical to one already kept is dropped. Plain
+      // id dedup kept one row per CNPJ and dropped the rest from the panel too.
+      const keptRows = new Set<string>();
+      let kept = 0;
       rows.forEach((raw, i) => {
         const { __key: _key, ...row } = raw;
-        const { nodeId, nodeLabel } = safeNodeIdAndLabel(ds, row, idField, labelField, i);
-        const inGraph = i < PER_DATASET_LIMIT;
-        addNode({ id: nodeId, label: nodeLabel, type: ds.nodeType ?? "registro", datasetId: ds.id, datasetLabel: ds.label, row: sanitizeRow(row, docColumns), ...(inGraph ? {} : { inGraph: false }) });
+        const { nodeId: baseId, nodeLabel } = safeNodeIdAndLabel(ds, row, idField, labelField, i);
+        const clean = sanitizeRow(row, docColumns);
+        const json = JSON.stringify(clean);
+        if (keptRows.has(json)) return;
+        const nodeId = seen.has(baseId) ? `${baseId}:${i}` : baseId;
+        if (seen.has(nodeId)) return;
+        keptRows.add(json);
+        const inGraph = kept++ < PER_DATASET_LIMIT;
+        addNode({ id: nodeId, label: nodeLabel, type: ds.nodeType ?? "registro", datasetId: ds.id, datasetLabel: ds.label, row: clean, ...(inGraph ? {} : { inGraph: false }) });
         if (inGraph) links.push({ source: t.publicId, target: nodeId });
       });
     }

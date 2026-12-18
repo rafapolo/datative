@@ -33,10 +33,6 @@ export interface CnpjDatasetEntry {
   // for tables whose own columns don't date every row. Unqualified column
   // names refer to the dataset's table; may hold a correlated subquery.
   eventDateSQL?: string;
-  /** Rows have no unique column: append the row's index to the node id, so
-   * rows sharing nodeIdField (or the CNPJ fallback) aren't deduped into one
-   * node and dropped from the panel. */
-  nodeIdPerRow?: boolean;
 }
 
 export interface RelatedDatasetEntry {
@@ -1224,7 +1220,6 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     cnpjColumns: [{ name: "cnpj_instituicao_financeira_credenciada", type: "full", normalize: true }],
     displayFields: ["nome_instituicao_financeira_credenciada", "nome_cliente", "produto", "valor_operacao", "valor_desembolsado", "data_contratacao", "sigla_uf"],
     nodeLabelField: "produto",
-    nodeIdPerRow: true,
   },
   // BNDESPar: companies the bank holds shares or debentures of, and its
   // equity disbursements. The fundos garantidores (FGI/PEAC/FG Sebrae) and
@@ -1238,7 +1233,6 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     cnpjColumns: [{ name: "cnpj", type: "full" }],
     displayFields: ["ano", "razao_social", "cnpj", "tipo_ativo", "setor_atividade", "proporcao_participacao_on", "proporcao_participacao_pn", "proporcao_participacao_total"],
     nodeLabelField: "ano",
-    nodeIdPerRow: true,
   },
   {
     id: "bndes_debentures",
@@ -1248,7 +1242,6 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     cnpjColumns: [{ name: "cnpj", type: "full" }],
     displayFields: ["ano", "razao_social", "cnpj", "tipo_ativo", "setor_atividade", "quantidade_debentures"],
     nodeLabelField: "ano",
-    nodeIdPerRow: true,
   },
   {
     id: "bndes_renda_variavel_desembolso",
@@ -1258,7 +1251,6 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     cnpjColumns: [{ name: "cnpj", type: "full" }],
     displayFields: ["ano", "razao_social", "cnpj", "objetivo_predominante", "descricao_operacao", "valor_desembolsado"],
     nodeLabelField: "descricao_operacao",
-    nodeIdPerRow: true,
   },
 
   // --- ME · Empresas exportadoras e importadoras (1997–2021) ---
@@ -1272,7 +1264,6 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     // id_exportacao_importacao: 0 exportou · 1 importou · 2 exportou e importou
     displayFields: ["ano", "cnpj", "razao_social", "id_exportacao_importacao", "sigla_uf", "id_municipio"],
     nodeLabelField: "ano",
-    nodeIdPerRow: true,
   },
 
   // --- BCB · cadastro de instituições, SICOR complementos ---
