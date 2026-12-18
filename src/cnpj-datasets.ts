@@ -33,6 +33,10 @@ export interface CnpjDatasetEntry {
   // for tables whose own columns don't date every row. Unqualified column
   // names refer to the dataset's table; may hold a correlated subquery.
   eventDateSQL?: string;
+  /** Rows have no unique column: append the row's index to the node id, so
+   * rows sharing nodeIdField (or the CNPJ fallback) aren't deduped into one
+   * node and dropped from the panel. */
+  nodeIdPerRow?: boolean;
 }
 
 export interface RelatedDatasetEntry {
@@ -1209,6 +1213,66 @@ export const CNPJ_DATASETS: CnpjDatasetEntry[] = [
     displayFields: ["id_operacao", "nome_exportador", "cnpj_exportador", "sigla_pais_destino", "descricao_operacao", "valor_operacao", "valor_desembolsado", "data_contratacao"],
     nodeIdField: "id_operacao",
     nodeLabelField: "descricao_operacao",
+  },
+  {
+    id: "bndes_pre_embarque",
+    label: "BNDES · Pré-embarque (Agente)",
+    color: "#0e7490",
+    table: "basedosdados.br_bndes_operacoes_contratadas.operacoes_pre_embarque",
+    // cnpj_cliente is masked like the indiretas — only the bank's CNPJ joins,
+    // written "60.746.948.0001-12" (a dot where the slash goes).
+    cnpjColumns: [{ name: "cnpj_instituicao_financeira_credenciada", type: "full", normalize: true }],
+    displayFields: ["nome_instituicao_financeira_credenciada", "nome_cliente", "produto", "valor_operacao", "valor_desembolsado", "data_contratacao", "sigla_uf"],
+    nodeLabelField: "produto",
+    nodeIdPerRow: true,
+  },
+  // BNDESPar: companies the bank holds shares or debentures of, and its
+  // equity disbursements. The fundos garantidores (FGI/PEAC/FG Sebrae) and
+  // operacoes_administracao_publica are left out: client CNPJs are masked
+  // and the agent appears by name only, or the client is a public body.
+  {
+    id: "bndes_participacoes",
+    label: "BNDESPar · Participações",
+    color: "#164e63",
+    table: "basedosdados.br_bndes_renda_variavel.empresa_participacao_acionaria",
+    cnpjColumns: [{ name: "cnpj", type: "full" }],
+    displayFields: ["ano", "razao_social", "cnpj", "tipo_ativo", "setor_atividade", "proporcao_participacao_on", "proporcao_participacao_pn", "proporcao_participacao_total"],
+    nodeLabelField: "ano",
+    nodeIdPerRow: true,
+  },
+  {
+    id: "bndes_debentures",
+    label: "BNDESPar · Debêntures",
+    color: "#1e3a8a",
+    table: "basedosdados.br_bndes_renda_variavel.empresa_debenture",
+    cnpjColumns: [{ name: "cnpj", type: "full" }],
+    displayFields: ["ano", "razao_social", "cnpj", "tipo_ativo", "setor_atividade", "quantidade_debentures"],
+    nodeLabelField: "ano",
+    nodeIdPerRow: true,
+  },
+  {
+    id: "bndes_renda_variavel_desembolso",
+    label: "BNDESPar · Desembolsos",
+    color: "#1d4ed8",
+    table: "basedosdados.br_bndes_renda_variavel.desembolso",
+    cnpjColumns: [{ name: "cnpj", type: "full" }],
+    displayFields: ["ano", "razao_social", "cnpj", "objetivo_predominante", "descricao_operacao", "valor_desembolsado"],
+    nodeLabelField: "descricao_operacao",
+    nodeIdPerRow: true,
+  },
+
+  // --- ME · Empresas exportadoras e importadoras (1997–2021) ---
+  {
+    id: "exportadoras_importadoras",
+    label: "ME · Exportadoras e Importadoras",
+    color: "#4d7c0f",
+    table: "basedosdados.br_me_exportadoras_importadoras.estabelecimentos",
+    // cnpj lost its leading zeros ("336720000122").
+    cnpjColumns: [{ name: "cnpj", type: "full", normalize: true }],
+    // id_exportacao_importacao: 0 exportou · 1 importou · 2 exportou e importou
+    displayFields: ["ano", "cnpj", "razao_social", "id_exportacao_importacao", "sigla_uf", "id_municipio"],
+    nodeLabelField: "ano",
+    nodeIdPerRow: true,
   },
 
   // --- BCB · cadastro de instituições, SICOR complementos ---

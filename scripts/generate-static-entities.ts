@@ -322,7 +322,7 @@ function safeNodeIdAndLabel(
   const docColumns = ds.cnpjColumns.map((c) => c.name);
   const rawId = row[idField] ?? fallbackIndex;
   const idValue = isPersonalDocColumn(idField, docColumns) ? sanitizeCpfValue(rawId) : sanitizeAnyValue(rawId, idField);
-  const nodeId = `${ds.id}:${idValue}`;
+  const nodeId = ds.nodeIdPerRow ? `${ds.id}:${idValue}:${fallbackIndex}` : `${ds.id}:${idValue}`;
   const rawLabel = row[labelField];
   const labelValue = isPersonalDocColumn(labelField, docColumns) ? sanitizeCpfValue(rawLabel) : sanitizeAnyValue(rawLabel, labelField);
   const nodeLabel = String(labelValue ?? nodeId);

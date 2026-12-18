@@ -148362,67 +148362,12 @@
       "total_size_human": "unknown",
       "columns": [
         {
-          "name": "area_operacional_bndes",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "classe_cnae",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "cnpj_cliente",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "cnpj_instituicao_financeira_credenciada",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "custo_financeiro",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "data_apuracao",
-          "type": "string",
-          "nullable": true
-        },
-        {
           "name": "data_contratacao",
-          "type": "string",
+          "type": "date",
           "nullable": true
         },
         {
-          "name": "descricao_projeto",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "descricao_subclasse",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "divisao_cnae",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "forma_apoio",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "grupo_cnae",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "id_contrato",
+          "name": "sigla_uf",
           "type": "string",
           "nullable": true
         },
@@ -148432,27 +148377,17 @@
           "nullable": true
         },
         {
-          "name": "indicador_inovacao",
+          "name": "id_contrato",
           "type": "string",
           "nullable": true
         },
         {
-          "name": "modalidade_apoio",
+          "name": "cnpj_cliente",
           "type": "string",
           "nullable": true
         },
         {
-          "name": "natureza_cliente",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "nome_instituicao_financeira_credenciada",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "nome_municipio",
+          "name": "nome_cliente",
           "type": "string",
           "nullable": true
         },
@@ -148462,12 +148397,32 @@
           "nullable": true
         },
         {
-          "name": "prazo_amortizacao",
+          "name": "natureza_cliente",
           "type": "string",
           "nullable": true
         },
         {
-          "name": "prazo_carencia",
+          "name": "descricao_projeto",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "fonte_recurso",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "custo_financeiro",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "modalidade_apoio",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "forma_apoio",
           "type": "string",
           "nullable": true
         },
@@ -148477,62 +148432,7 @@
           "nullable": true
         },
         {
-          "name": "razao_social_cliente",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "secao_cnae",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "setor_bndes",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "setor_cnae_bndes",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "sigla_uf",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "situacao_contrato",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "subclasse_cnae",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "subsetor_agrupado_cnae_bndes",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "subsetor_bndes",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "taxa_juros",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "tipo_excepcionalidade",
-          "type": "string",
-          "nullable": true
-        },
-        {
-          "name": "tipo_fonte_recursos",
+          "name": "instrumento_financeiro",
           "type": "string",
           "nullable": true
         },
@@ -148542,18 +148442,113 @@
           "nullable": true
         },
         {
-          "name": "tipo_instrumento_financeiro",
+          "name": "tipo_excepcionalidade",
           "type": "string",
           "nullable": true
         },
         {
-          "name": "valor_contratado",
+          "name": "indicador_inovacao",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "area_operacional",
           "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "setor_cnae",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "subsetor_cnae_agrupado",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "secao_cnae",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "divisao_cnae",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "grupo_cnae",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "classe_cnae",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "subclasse_cnae",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "descricao_cnae",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "setor_bndes",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "subsetor_bndes",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "nome_instituicao_financeira_credenciada",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "cnpj_instituicao_financeira_credenciada",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "valor_operacao",
+          "type": "double",
           "nullable": true
         },
         {
           "name": "valor_desembolsado",
+          "type": "double",
+          "nullable": true
+        },
+        {
+          "name": "taxa_juros",
+          "type": "double",
+          "nullable": true
+        },
+        {
+          "name": "prazo_carencia",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "prazo_amortizacao",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "situacao_operacao",
           "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "ano",
+          "type": "int64",
           "nullable": true
         }
       ]
@@ -155670,6 +155665,406 @@
         {
           "name": "data_situacao_cadastral",
           "type": "DATE",
+          "nullable": true
+        }
+      ]
+    },
+    "br_bndes_operacoes_contratadas.operacoes_pre_embarque": {
+      "path": "rodado://br_bndes_operacoes_contratadas/operacoes_pre_embarque/",
+      "file_count": 1,
+      "total_size_bytes": 0,
+      "total_size_human": "unknown",
+      "columns": [
+        {
+          "name": "ano",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "data_contratacao",
+          "type": "date",
+          "nullable": true
+        },
+        {
+          "name": "sigla_uf",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "id_municipio",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "cnpj_cliente",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "nome_cliente",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "porte_cliente",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "natureza_cliente",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "fonte_recurso",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "modalidade_apoio",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "forma_apoio",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "produto",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "instrumento_financeiro",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "indicador_inovacao",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "area_operacional",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "setor_cnae",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "subsetor_cnae_agrupado",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "codigo_subsetor_cnae",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "nome_subsetor_cnae",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "setor_bndes",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "subsetor_bndes",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "nome_instituicao_financeira_credenciada",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "cnpj_instituicao_financeira_credenciada",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "situacao_operacao",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "valor_operacao",
+          "type": "double",
+          "nullable": true
+        },
+        {
+          "name": "valor_desembolsado",
+          "type": "double",
+          "nullable": true
+        }
+      ]
+    },
+    "br_bndes_renda_variavel.empresa_participacao_acionaria": {
+      "path": "rodado://br_bndes_renda_variavel/empresa_participacao_acionaria/",
+      "file_count": 1,
+      "total_size_bytes": 0,
+      "total_size_human": "unknown",
+      "columns": [
+        {
+          "name": "ano",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "cnpj",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "sigla",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "razao_social",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "tipo_ativo",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "setor_atividade",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "tipo_capital",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "indicador_acordo_acionistas",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "indicador_conselho_administracao",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "indicador_conselho_fiscal",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "proporcao_participacao_on",
+          "type": "double",
+          "nullable": true
+        },
+        {
+          "name": "proporcao_participacao_pn",
+          "type": "double",
+          "nullable": true
+        },
+        {
+          "name": "proporcao_participacao_total",
+          "type": "double",
+          "nullable": true
+        }
+      ]
+    },
+    "br_bndes_renda_variavel.empresa_debenture": {
+      "path": "rodado://br_bndes_renda_variavel/empresa_debenture/",
+      "file_count": 1,
+      "total_size_bytes": 0,
+      "total_size_human": "unknown",
+      "columns": [
+        {
+          "name": "ano",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "cnpj",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "sigla",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "razao_social",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "tipo_ativo",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "setor_atividade",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "tipo_capital",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "indicador_acordo_acionistas",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "indicador_conselho_administracao",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "indicador_conselho_fiscal",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "quantidade_debentures",
+          "type": "int64",
+          "nullable": true
+        }
+      ]
+    },
+    "br_bndes_renda_variavel.desembolso": {
+      "path": "rodado://br_bndes_renda_variavel/desembolso/",
+      "file_count": 1,
+      "total_size_bytes": 0,
+      "total_size_human": "unknown",
+      "columns": [
+        {
+          "name": "ano",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "cnpj",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "sigla",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "razao_social",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "tipo_capital",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "tipo_ativo",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "setor_atividade",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "objetivo_predominante",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "descricao_operacao",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "valor_desembolsado",
+          "type": "double",
+          "nullable": true
+        }
+      ]
+    },
+    "br_me_exportadoras_importadoras.estabelecimentos": {
+      "path": "rodado://br_me_exportadoras_importadoras/estabelecimentos/",
+      "file_count": 1,
+      "total_size_bytes": 0,
+      "total_size_human": "unknown",
+      "columns": [
+        {
+          "name": "ano",
+          "type": "int64",
+          "nullable": true
+        },
+        {
+          "name": "cnpj",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "razao_social",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "id_exportacao_importacao",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "cnae_2_primaria",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "id_natureza_juridica",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "sigla_uf",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "id_municipio",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "cep",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "bairro",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "endereco",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "numero",
+          "type": "int64",
           "nullable": true
         }
       ]
